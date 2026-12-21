@@ -108,7 +108,7 @@ readme = [
     ("COLOUR CODE", F_B),
     ("Blue text = hard-coded input or imported data.  Black = formula.  Green = link from another sheet.", None),
     ("Yellow fill = ASSUMED placeholder value. No completion / reservoir data was supplied: replace every yellow cell with real well data.", None),
-    ("Grey key row (row 5 on Wells / Calibration / Prosper_Results) = field keys used by Prosper_Map. Do not rename keys.", None),
+    ("Grey key row (row 5 on Wells and Calibration, row 4 on Prosper_Results) = field keys used by Prosper_Map and the macros. Do not rename keys.", None),
     ("", None),
     ("SHEETS", F_B),
     ("Control          Run settings: PROSPER file folder, template, calc command, calibration tags, tolerance, selected well.", None),
@@ -129,8 +129,12 @@ readme = [
     ("3. Control!C5: folder holding one PROSPER .Out file per well (file names on Wells sheet).", None),
     ("   Optional Control!C6: template .Out (water injector, oilfield units). 'Create files from template' copies it per well.", None),
     ("4. Prosper_Map: confirm every tag. In PROSPER, Ctrl + right-click a field to display its exact OpenServer string; paste it in column F.", None),
-    ("   Your IWHP, temperature, injection-rate and PI tags go in the rows marked with key IWHP / WHT / RATE / PI.", None),
-    ("5. Start PROSPER, then run: Push inputs > Run at test IWHP > Calibrate PI > Pull results.", None),
+    ("   Your IWHP, temperature, injection-rate and PI tags go in the rows with key IWHP / WHT / RATE / PI (PI appears in a PUSH and a PULL row).", None),
+    ("   The template / well files must use IPR model 'PI Entry' so that the PI tag drives the injectivity.", None),
+    ("5. Start PROSPER, then run: Push inputs > Run at test IWHP > Calibrate PI (or 'Push + calibrate' in one pass).", None),
+    ("   Control!C10 = Y saves each .Out after Push / Calibrate (keep a backup of the originals). Control!C21 = Y re-pushes the Excel", None),
+    ("   inputs every time a file is opened, so Run / Calibrate / Sensitivity always use the current Excel inputs even if nothing was saved.", None),
+    ("   The PI pushed is Calibration!PI_PUSH: the last PROSPER PI if one exists, otherwise the native calibrated II.", None),
     ("", None),
     ("NATIVE MODEL EQUATIONS (oilfield units)", F_B),
     ("rho_w [lb/ft3] = 62.368 + 0.438603 S + 0.00160074 S^2 (S = wt% solids, McCain).  Ph = rho_w/144 * TVD.", None),
@@ -171,7 +175,7 @@ controls = [
     (7, "Open file command", 'PROSPER.OPENFILE("{file}")', "{file} is replaced by the full path.", False),
     (8, "Save file command", 'PROSPER.SAVEFILE("{file}")', "", False),
     (9, "System calculation command", "PROSPER.ANL.SYS.CALC", "", False),
-    (10, "Save PROSPER file after run (Y/N)", "N", "Y = save pushed inputs and matched PI into the .Out file.", False),
+    (10, "Save PROSPER file after Push / Calibrate (Y/N)", "Y", "Y = write pushed inputs and matched PI into the .Out file (overwrites it - keep a backup). N = changes stay in PROSPER memory only.", False),
     (11, "Calibration target field (Calibration key)", "TEST_RATE", "Measured rate the PI is tuned to.", False),
     (12, "Calibration knob field (Prosper_Map key)", "PI", "PI tag is varied (secant method).", False),
     (13, "Calibration result field (Prosper_Map key)", "RATE", "Calculated injection rate tag read after each run.", False),
@@ -182,6 +186,7 @@ controls = [
     (18, "Selected water injector (Plot / Sensitivity)", water_wells[0], "Drop-down.", False),
     (19, "PROSPER command timeout (s)", 300, "Max wait for OPENFILE / CALC when run asynchronously. Sensitivity IWHP cases: Sensitivity!J2:N2.", False),
     (20, "Overwrite Wells inputs on Pull (Y/N)", "N", "N = Pull writes to Prosper_Readback only (recommended).", False),
+    (21, "Push inputs whenever a file is opened (Y/N)", "Y", "Y = Run / Calibrate / Sensitivity re-push the Excel inputs after opening each .Out, so unsaved pushes are never lost.", False),
 ]
 for r, n, v, note, assumed in controls:
     put(ct, r, 2, n, F_B)
@@ -192,7 +197,7 @@ ct["C16"].number_format = "0%"
 dv = DataValidation(type="list", formula1=f"=Wells!$B$6:$B${5 + len(water_wells)}", allow_blank=False)
 ct.add_data_validation(dv)
 dv.add("C18")
-for c in ("C10", "C20"):
+for c in ("C10", "C20", "C21"):
     dvy = DataValidation(type="list", formula1='"Y,N"')
     ct.add_data_validation(dvy)
     dvy.add(c)
@@ -356,7 +361,8 @@ ccols = [
     ("KFRIC", "k friction (psi/(bbl/d)^2)", 12, "0.000E+00"),
     ("II_THEORY", "Theoretical II (S=0)", 10, "0.000"),
     ("SKIN_IMPL", "Implied skin", 8, "0.0"),
-    ("PR_PI", "PROSPER matched PI", 10, "0.000"),
+    ("PR_PI", "PROSPER PI (last run / matched)", 10, "0.000"),
+    ("PI_PUSH", "PI to push to PROSPER", 10, "0.000"),
     ("PR_RATE", "PROSPER rate at test IWHP", 10, "#,##0.0"),
     ("PR_BHP", "PROSPER BHP (psig)", 10, "#,##0.0"),
     ("D_RATE", "PROSPER vs test rate", 9, "0.0%"),
@@ -406,6 +412,8 @@ for n, w in enumerate(wells):
         "PR_RATE": f'=IFERROR(IF(INDEX(Prosper_Results!$E:$E,MATCH({C("WELL")},Prosper_Results!$A:$A,0))="","",INDEX(Prosper_Results!$E:$E,MATCH({C("WELL")},Prosper_Results!$A:$A,0))),"")',
         "PR_BHP": f'=IFERROR(IF(INDEX(Prosper_Results!$F:$F,MATCH({C("WELL")},Prosper_Results!$A:$A,0))="","",INDEX(Prosper_Results!$F:$F,MATCH({C("WELL")},Prosper_Results!$A:$A,0))),"")',
         "D_RATE": f'=IF(AND(ISNUMBER({C("PR_RATE")}),ISNUMBER({C("TEST_RATE")})),{C("PR_RATE")}/{C("TEST_RATE")}-1,"")',
+        "PI_PUSH": (f'=IF(ISNUMBER({C("PR_PI")}),{C("PR_PI")},IF(ISNUMBER({C("II_CAL")}),{C("II_CAL")},""))' if not gas
+                    else f'=IF(ISNUMBER({C("PR_PI")}),{C("PR_PI")},"")'),
     }
     if not gas:
         S = f"({wref('SAL_PPM', wr)}/10000)"
@@ -484,6 +492,21 @@ for w in wells:
         for j in range(3, 8):
             dm.cell(r, b + j).font = F_CALC
 
+def style_series(s_, kind, color, size=None):
+    """kind 'marker' = points only, 'line' = line only. Explicit colours so every renderer shows them."""
+    if kind == "marker":
+        s_.marker.symbol = "circle"
+        s_.marker.size = size or 3
+        s_.marker.graphicalProperties.solidFill = color
+        s_.marker.graphicalProperties.line.solidFill = color
+        s_.graphicalProperties.line.noFill = True
+    else:
+        s_.marker.symbol = "none"
+        s_.graphicalProperties.line.solidFill = color
+        s_.graphicalProperties.line.width = int((size or 1.5) * 12700)
+    s_.smooth = False
+
+
 # ================================================================ Sensitivity (native)
 se = wb.create_sheet("Sensitivity")
 se["A1"] = "SENSITIVITY  -  native VLP (several IWHP) vs IPR for the selected water injector"
@@ -517,7 +540,7 @@ hdr(se, 3, 7, "Darcy f", 9)
 hdr(se, 3, 8, "Friction dP (psi)", 9)
 hdr(se, 3, 9, "IPR Pwf (psig)", 10)
 for j, p in enumerate(WHPS):
-    hdr(se, 3, 10 + j, f"VLP Pwf @ IWHP case {j + 1}", 11)
+    hdr(se, 3, 10 + j, f'="VLP Pwf @ "&{CL(10 + j)}2&" psig"', 11)
     put(se, 2, 10 + j, p, F_IN, "0")
 se.cell(1, 10, "IWHP cases (psig):").font = F_B
 NQ = 33
@@ -569,8 +592,7 @@ for j in range(len(WHPS) + 1):
     colno = 9 if j == 0 else 9 + j
     yref = Reference(se, min_col=colno, min_row=3, max_row=3 + NQ)
     s_ = Series(yref, xref, title_from_data=True)
-    s_.marker.symbol = "none"
-    s_.smooth = False
+    style_series(s_, "line", ["000000", "4472C4", "70AD47", "FFC000", "ED7D31", "7030A0"][j], 2.25 if j == 0 else 1.5)
     ch.series.append(s_)
 ch.height, ch.width = 11, 20
 ch.roundedCorners = False
@@ -612,31 +634,30 @@ for i in range(NDAY):
     put(pl, r, 2, f'=IF({g(3)}="OK",{g(1)},NA())', fmt="#,##0")
     put(pl, r, 3, f'=IF(ISNUMBER({g(5)}),{g(5)},NA())', fmt="#,##0")
     put(pl, r, 4, f'=IF(ISNUMBER({g(6)}),{g(6)},NA())', fmt="0.000")
-    lo = max(5, r - 29)
-    put(pl, r, 5, f'=IFERROR(AVERAGEIF(D{lo}:D{r},">0"),NA())', fmt="0.000")
+    lo_idx = max(1, idx - 29)
+    put(pl, r, 5, f'=IFERROR(AVERAGEIF(INDEX({area},{lo_idx},$D$2+6):INDEX({area},{idx},$D$2+6),">0"),NA())', fmt="0.000")
     put(pl, r, 6, f"={g(7)}", fmt="#,##0")
     put(pl, r, 7, f"={g(8)}", fmt="#,##0")
     put(pl, r, 8, f'=IF({g(3)}="OK",{g(2)},NA())', fmt="0.0")
 PR1 = 4 + NDAY
 
 
-def mkchart(title, xt, yt, xcol, ycols, anchor, date_x=True):
+def mkchart(title, xt, yt, xcol, ycols, anchor, date_x=True, ymin=None, ymax=None):
     c = ScatterChart()
     c.title = title
     c.style = 13
     c.x_axis.title = xt
     c.y_axis.title = yt
     xr = Reference(pl, min_col=xcol, min_row=5, max_row=PR1)
-    for yc, line in ycols:
+    for yc, kind, color, size in ycols:
         yr = Reference(pl, min_col=yc, min_row=4, max_row=PR1)
         s_ = Series(yr, xr, title_from_data=True)
-        if line:
-            s_.marker.symbol = "none"
-        else:
-            s_.marker.symbol = "circle"
-            s_.marker.size = 3
-            s_.graphicalProperties.line.noFill = True
+        style_series(s_, kind, color, size)
         c.series.append(s_)
+    if ymin is not None:
+        c.y_axis.scaling.min = ymin
+    if ymax is not None:
+        c.y_axis.scaling.max = ymax
     if date_x:
         c.x_axis.number_format = "mmm-yy"
     c.height, c.width = 9, 22
@@ -650,9 +671,12 @@ def mkchart(title, xt, yt, xcol, ycols, anchor, date_x=True):
     pl.add_chart(c, anchor)
 
 
-mkchart("Injection rate: actual vs native model at measured IWHP", "Date", "Rate (bbl/d)", 1, [(2, False), (3, True)], "J4")
-mkchart("Injectivity ratio (actual / model)", "Date", "Ratio", 1, [(4, False), (5, True)], "J23")
-mkchart("Hall plot", "Cumulative injection (bbl)", "Sum (Pwf - Pres) dt  (psi.d)", 6, [(7, False)], "J42", date_x=False)
+mkchart("Injection rate: actual vs native model at measured IWHP", "Date", "Rate (bbl/d)", 1,
+        [(3, "line", "F28E2B", 0.75), (2, "marker", "1F4E79", 3)], "J4")
+mkchart("Injectivity ratio (actual / model)", "Date", "Ratio", 1,
+        [(4, "marker", "8FAADC", 3), (5, "line", "C00000", 2.25)], "J23", ymin=0.6, ymax=1.4)
+mkchart("Hall plot", "Cumulative injection (bbl)", "Sum (Pwf - Pres) dt  (psi.d)", 6,
+        [(7, "line", "1F4E79", 2.0)], "J42", date_x=False)
 pl.freeze_panes = "B5"
 
 # ================================================================ Prosper_Map
@@ -676,7 +700,7 @@ maprows = [
     ("Y", "RESULT", "WATER", "RATE", "Prosper_Results", "PR_RATE", "PROSPER.OUT.SYS.Results[0].Sol.LiqRate", "STB/d", "Calculated injection rate - YOUR INJ RATE TAG"),
     ("Y", "RESULT", "GAS", "RATE", "Prosper_Results", "PR_RATE", "PROSPER.OUT.SYS.Results[0].Sol.GasRate", "MMscf/d", "Calculated gas injection rate (AGI)"),
     ("Y", "RESULT", "ALL", "BHP", "Prosper_Results", "PR_BHP", "PROSPER.OUT.SYS.Results[0].Sol.BHP", "psig", "Calculated bottom-hole pressure"),
-    ("Y", "PUSH", "WATER", "PI", "Calibration", "II_CAL", "PROSPER.SIN.IPR.Single.Pindex", "STB/d/psi", "Injectivity / productivity index - YOUR PI TAG. Pushed as start value, then tuned by 'Calibrate PI'"),
+    ("Y", "PUSH", "WATER", "PI", "Calibration", "PI_PUSH", "PROSPER.SIN.IPR.Single.Pindex", "STB/d/psi", "Injectivity / productivity index - YOUR PI TAG. Pushes Calibration!PI_PUSH; tuned by 'Calibrate PI'"),
     ("Y", "PUSH", "ALL", "PRES", "Wells", "PRES", "PROSPER.SIN.IPR.Single.Pres", "psig", "Reservoir pressure"),
     ("Y", "PUSH", "ALL", "TRES", "Wells", "TRES", "PROSPER.SIN.IPR.Single.Tres", "degF", "Reservoir temperature"),
     ("Y", "PUSH", "WATER", "WC", "Wells", "WC", "PROSPER.SIN.IPR.Single.Wc", "%", "Water cut (100 for water injector)"),
@@ -694,10 +718,10 @@ maprows = [
     ("Y", "PUSH", "ALL", "GEO_T1", "Wells", "TRES", "PROSPER.SIN.EQP.Geo.Data[1].Tmp", "degF", "Geothermal gradient: temperature at bottom point"),
     ("Y", "PULL", "ALL", "PRES", "Wells", "PRES", "PROSPER.SIN.IPR.Single.Pres", "psig", "Read back reservoir pressure"),
     ("Y", "PULL", "ALL", "TRES", "Wells", "TRES", "PROSPER.SIN.IPR.Single.Tres", "degF", "Read back reservoir temperature"),
-    ("Y", "PULL", "WATER", "PI", "Calibration", "II_CAL", "PROSPER.SIN.IPR.Single.Pindex", "STB/d/psi", "Read back PI"),
+    ("Y", "PULL", "WATER", "PI", "Calibration", "PI_PUSH", "PROSPER.SIN.IPR.Single.Pindex", "STB/d/psi", "Read back PI - same tag as the PUSH PI row"),
     ("Y", "PULL", "ALL", "DEV_TVD", "Wells", "TVD_PERF", "PROSPER.SIN.EQP.Devn.Data[1].Tvd", "ft", "Read back TVD"),
     ("Y", "PULL", "ALL", "TBG_ID", "Wells", "TBG_ID", "PROSPER.SIN.EQP.Down.Data[1].TID", "in", "Read back tubing ID"),
-    ("N", "PUSH", "GAS", "PI", "Calibration", "II_CAL", "(paste gas IPR C / PI tag)", "", "Gas injector IPR coefficient - set the tag and Active = Y to calibrate AGI wells"),
+    ("N", "PUSH", "GAS", "PI", "Calibration", "PI_PUSH", "(paste gas IPR C / PI tag)", "", "Gas injector IPR coefficient - set the tag and Active = Y to calibrate AGI wells"),
 ]
 MAPROW = {}
 for i, row in enumerate(maprows):
@@ -720,7 +744,7 @@ pr["A1"] = "PROSPER RESULTS  -  written by macros (one row per well; last run)"
 pr["A1"].font = F_T
 pr["A2"] = "Columns A-F are read by Calibration via INDEX/MATCH. Do not move them."
 pr["A2"].font = F_N
-rh = [("WELL", "Well", 9), ("RUN_TIME", "Run time", 17), ("ACTION", "Last action", 16), ("PR_PI", "PROSPER PI (matched)", 11),
+rh = [("WELL", "Well", 9), ("RUN_TIME", "Run time", 17), ("ACTION", "Last action", 16), ("PR_PI", "PROSPER PI (last run / matched)", 11),
       ("PR_RATE", "PROSPER rate at test IWHP", 12), ("PR_BHP", "PROSPER BHP (psig)", 11), ("ITER", "Iterations", 9),
       ("ERR", "Final rate error", 10), ("STATUS", "Status / message", 50)]
 for j, (k, h, w) in enumerate(rh, 1):
