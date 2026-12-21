@@ -98,7 +98,8 @@ def put(ws, r, c, v, font=F_CALC, fmt=None, fill=None, comment=None):
 rd = wb.active
 rd.title = "README"
 readme = [
-    ("RLIC Injector Well Model  -  Excel <-> PROSPER (OpenServer)", F_T),
+    ("RLIC Injector Well Model  -  Excel <-> PROSPER (OpenServer)   [V2 baseline]", F_T),
+    ("V2 = audit corrections: protected saves, approval flag, backups, required tags, PI status, safe import, auto date range.", F_N),
     ("", None),
     ("PURPOSE", F_B),
     ("Excel holds the well model inputs and the injection status data. A VBA module (RLIC_Prosper_Link.bas) pushes the inputs to", None),
@@ -111,15 +112,18 @@ readme = [
     ("Grey key row (row 5 on Wells and Calibration, row 4 on Prosper_Results) = field keys used by Prosper_Map and the macros. Do not rename keys.", None),
     ("", None),
     ("SHEETS", F_B),
-    ("Control          Run settings: PROSPER file folder, template, calc command, calibration tags, tolerance, selected well.", None),
-    ("Wells            One row per well: PROSPER file, run flag, reservoir, completion, fluid, calibration window.", None),
+    ("Control          Run settings: PROSPER file folder, templates, backup folder, calc command, calibration tags, tolerance, selected well.", None),
+    ("Wells            One row per well: PROSPER file, run flag, APPROVED flag, reservoir, completion, fluid, calibration window.", None),
     ("Daily_Monitor    Daily Rate and IWHP per well (from RLIC_status_3y) with QC flag, native Pwf, model rate, actual/model ratio, Hall plot.", None),
     ("Calibration      Test point per well (average of QC = OK days in the calibration window), native VLP, calibrated injectivity index,", None),
-    ("                 theoretical II and implied skin, and comparison with PROSPER results.", None),
+    ("                 theoretical II and implied skin, and comparison with PROSPER results. PI_STATE says whether the last", None),
+    ("                 PROSPER calibration still matches the current inputs (CURRENT) or not (OUTDATED / NOT CALIBRATED).", None),
     ("Sensitivity      Native VLP (several IWHP) vs IPR curves for the selected water injector, plus PROSPER operating points.", None),
     ("Plot             Actual vs model rate, injectivity ratio and Hall plot for the selected water injector.", None),
     ("Prosper_Map      Excel field <-> OpenServer tag. PUSH = Excel->PROSPER, PULL = PROSPER->Excel (Prosper_Readback), RESULT = after calc.", None),
-    ("Prosper_Results  Written by macros: PROSPER rate / BHP at test IWHP, matched PI, iterations, status.", None),
+    ("                 Column J Required = Y: if that row fails, the well stops (no calc, no save). N = failure is only a warning.", None),
+    ("Prosper_Results  Written by macros: PROSPER rate / BHP at test IWHP, matched PI, iterations, status, PI found in the file,", None),
+    ("                 result time, calibration time / PI / input signature and the last backup made before a save.", None),
     ("Prosper_Readback Written by 'Pull inputs': PROSPER value vs Excel value for every PULL tag.", None),
     ("Log              Every OpenServer call made by the macros, with errors.", None),
     ("", None),
@@ -127,14 +131,22 @@ readme = [
     ("1. Save this file as .xlsm.  Alt+F11 > File > Import File > vba\\RLIC_Prosper_Link.bas.  Close the editor.", None),
     ("2. Alt+F8 > InstallButtons > Run. Buttons appear on the Control sheet.", None),
     ("3. Control!C5: folder holding one PROSPER .Out file per well (file names on Wells sheet).", None),
-    ("   Optional Control!C6: template .Out (water injector, oilfield units). 'Create files from template' copies it per well.", None),
-    ("4. Prosper_Map: confirm every tag. In PROSPER, Ctrl + right-click a field to display its exact OpenServer string; paste it in column F.", None),
+    ("   Optional templates: Control!C6 = water injector .Out, Control!C25 = gas injector .Out. 'Create files from template' copies the", None),
+    ("   template that matches each well's type; a well with no matching template is skipped.", None),
+    ("4. Prosper_Map: confirm every tag. In PROSPER, Ctrl + right-click a field to display its exact OpenServer string; paste it in column G", None),
+    ("   (OpenServer tag). Do not type in column F: it holds the Excel field keys the macros read.", None),
     ("   Your IWHP, temperature, injection-rate and PI tags go in the rows with key IWHP / WHT / RATE / PI (PI appears in a PUSH and a PULL row).", None),
     ("   The template / well files must use IPR model 'PI Entry' so that the PI tag drives the injectivity.", None),
-    ("5. Start PROSPER, then run: Push inputs > Run at test IWHP > Calibrate PI (or 'Push + calibrate' in one pass).", None),
-    ("   Control!C10 = Y saves each .Out after Push / Calibrate (keep a backup of the originals). Control!C21 = Y re-pushes the Excel", None),
-    ("   inputs every time a file is opened, so Run / Calibrate / Sensitivity always use the current Excel inputs even if nothing was saved.", None),
-    ("   The PI pushed is Calibration!PI_PUSH: the last PROSPER PI if one exists, otherwise the native calibrated II.", None),
+    ("5. Replace the yellow placeholders on Wells with real data, then set Wells!APPROVED = Y for that well. Only APPROVED wells are", None),
+    ("   pushed to PROSPER or saved. Wells with APPROVED = N run on the inputs already in their .Out file (status says so).", None),
+    ("6. Start PROSPER, then run: Push inputs > Run at test IWHP > Calibrate PI (or 'Push + calibrate' in one pass).", None),
+    ("   Control!C10 = Y (default N) saves the .Out after Push / Calibrate, only when every required input was pushed, the well is", None),
+    ("   APPROVED and a timestamped backup copy was made first (Control!C26 backup folder). Control!C21 = Y re-pushes the Excel", None),
+    ("   inputs of APPROVED wells every time a file is opened; a required input that fails stops that well.", None),
+    ("   The PI pushed is Calibration!PI_PUSH: the last converged PROSPER PI while PI_STATE = CURRENT, otherwise the native calibrated II.", None),
+    ("7. 'Import status data' merges a status workbook and extends Daily_Monitor / Plot automatically when it holds newer dates", None),
+    ("   (never past today; future-dated rows are reported and ignored).", None),
+    ("   'Extend date range to today' adds empty days up to today. Dates before the first Daily_Monitor date are ignored and reported.", None),
     ("", None),
     ("NATIVE MODEL EQUATIONS (oilfield units)", F_B),
     ("rho_w [lb/ft3] = 62.368 + 0.438603 S + 0.00160074 S^2 (S = wt% solids, McCain).  Ph = rho_w/144 * TVD.", None),
@@ -147,7 +159,9 @@ readme = [
     ("Gas (AGI) wells: QC and PROSPER link only; the native model covers water injectors.", None),
     ("", None),
     ("QC RULES (Daily_Monitor)", F_B),
-    ("MISSING = no rate or IWHP; SHUT-IN = rate <= 0; RATE OUTLIER = |rate/median - 1| > Control tolerance; WHP OUTLIER = |IWHP - median| > tolerance.", None),
+    ("MISSING = no rate or IWHP; SHUT-IN = rate <= 0; RATE OUTLIER = |rate/median - 1| > Control tolerance (skipped when the median is 0);", None),
+    ("WHP OUTLIER = |IWHP - median| > tolerance.  Import: a number stored as text is read as a number; for a date repeated in the file a", None),
+    ("value beats a blank, and between two different values the later row wins and the conflict is logged as a warning.", None),
     ("Only QC = OK days are used for calibration, model ratio, cumulative injection and Hall plot.", None),
     ("", None),
     (f"Status data: RLIC_status_3y (DUMMY synthetic), {D0:%d-%b-%Y} to {D1:%d-%b-%Y}, {len(wells)} wells "
@@ -171,11 +185,11 @@ for c, t in ((2, "Setting"), (3, "Value"), (4, "Note")):
 controls = [
     # row, name, value, note, assumed
     (5, "PROSPER file folder", r"C:\PROSPER\RLIC", "Folder with one .Out per well (Wells!PROSPER file).", True),
-    (6, "Template .Out (optional)", r"C:\PROSPER\RLIC\TEMPLATE_WATER_INJ.Out", "Used by 'Create files from template' for missing well files.", True),
+    (6, "Template .Out for WATER injectors (optional)", r"C:\PROSPER\RLIC\TEMPLATE_WATER_INJ.Out", "Copied by 'Create files from template' for missing water injector files only.", True),
     (7, "Open file command", 'PROSPER.OPENFILE("{file}")', "{file} is replaced by the full path.", False),
     (8, "Save file command", 'PROSPER.SAVEFILE("{file}")', "", False),
     (9, "System calculation command", "PROSPER.ANL.SYS.CALC", "", False),
-    (10, "Save PROSPER file after Push / Calibrate (Y/N)", "Y", "Y = write pushed inputs and matched PI into the .Out file (overwrites it - keep a backup). N = changes stay in PROSPER memory only.", False),
+    (10, "Save PROSPER file after Push / Calibrate (Y/N)", "N", "N (default) = changes stay in PROSPER memory only. Y = save the .Out, only if every required input was pushed, the well is APPROVED and a backup copy was made first.", False),
     (11, "Calibration target field (Calibration key)", "TEST_RATE", "Measured rate the PI is tuned to.", False),
     (12, "Calibration knob field (Prosper_Map key)", "PI", "PI tag is varied (secant method).", False),
     (13, "Calibration result field (Prosper_Map key)", "RATE", "Calculated injection rate tag read after each run.", False),
@@ -186,7 +200,9 @@ controls = [
     (18, "Selected water injector (Plot / Sensitivity)", water_wells[0], "Drop-down.", False),
     (19, "PROSPER command timeout (s)", 300, "Max wait for OPENFILE / CALC when run asynchronously. Sensitivity IWHP cases: Sensitivity!J2:N2.", False),
     (20, "Overwrite Wells inputs on Pull (Y/N)", "N", "N = Pull writes to Prosper_Readback only (recommended).", False),
-    (21, "Push inputs whenever a file is opened (Y/N)", "Y", "Y = Run / Calibrate / Sensitivity re-push the Excel inputs after opening each .Out, so unsaved pushes are never lost.", False),
+    (21, "Push inputs whenever a file is opened (Y/N)", "Y", "Y = Run / Calibrate / Sensitivity re-push the Excel inputs of APPROVED wells after opening each .Out. A failed required input stops that well.", False),
+    (25, "Template .Out for GAS injectors (optional)", r"C:\PROSPER\RLIC\TEMPLATE_GAS_INJ.Out", "Copied for missing gas injector files only. Blank = gas wells are skipped.", True),
+    (26, "Backup folder (copy of the .Out before each save)", r"C:\PROSPER\RLIC\Backup", "Blank = <PROSPER file folder>\\Backup. A save is cancelled if the backup copy fails.", True),
 ]
 for r, n, v, note, assumed in controls:
     put(ct, r, 2, n, F_B)
@@ -197,6 +213,8 @@ ct["C16"].number_format = "0%"
 dv = DataValidation(type="list", formula1=f"=Wells!$B$6:$B${5 + len(water_wells)}", allow_blank=False)
 ct.add_data_validation(dv)
 dv.add("C18")
+ct["B24"] = "MORE SETTINGS (V2)"
+ct["B24"].font = F_B
 for c in ("C10", "C20", "C21"):
     dvy = DataValidation(type="list", formula1='"Y,N"')
     ct.add_data_validation(dvy)
@@ -212,8 +230,8 @@ ct["C23"].font = F_LINK
 we = wb.create_sheet("Wells")
 we["A1"] = "WELLS  -  model inputs (one row per well)"
 we["A1"].font = F_T
-we["A2"] = ("Yellow = ASSUMED placeholder (no completion / reservoir data supplied) - replace with real data. "
-            "Row 5 = field keys used by Prosper_Map and macros.")
+we["A2"] = ("Yellow = ASSUMED placeholder (no completion / reservoir data supplied) - replace with real data, then set APPROVED = Y. "
+            "Only APPROVED wells are pushed to / saved in PROSPER. Row 5 = field keys used by Prosper_Map and macros.")
 we["A2"].font = F_N
 # key, header, width, fmt
 wcols = [
@@ -222,6 +240,7 @@ wcols = [
     ("SYSTEM", "System / status sheet", 12, None),
     ("TYPE", "Well type", 13, None),
     ("RUN", "Run in macros (Y/N)", 8, None),
+    ("APPROVED", "Inputs approved to write to PROSPER (Y/N)", 10, None),
     ("PROSPER_FILE", "PROSPER file (.Out)", 18, None),
     ("PRES", "Reservoir pressure Pres (psig)", 11, "#,##0"),
     ("TRES", "Reservoir temp (degF)", 9, "0"),
@@ -265,7 +284,7 @@ for n, w in enumerate(wells):
     vals = {
         "NO": n + 1, "WELL": w, "SYSTEM": system_of[w],
         "TYPE": "GAS INJECTOR" if gas else "WATER INJECTOR",
-        "RUN": "Y", "PROSPER_FILE": f"{w}.Out",
+        "RUN": "Y", "APPROVED": "N", "PROSPER_FILE": f"{w}.Out",
         "PRES": 3200 if gas else 1900, "TRES": 180 if gas else 150, "WHT": 100 if gas else 95,
         "WC": 0 if gas else 100,
         "MD_PERF": (7200 if gas else 4000) + (600 if w.endswith(("A", "B")) else 0),
@@ -287,7 +306,7 @@ for n, w in enumerate(wells):
         if gas and k in {"SAL_PPM", "MU_W", "BW", "WC"}:
             assumed = False
         cell = put(we, r, col, v, F_IN, f, FILL_ASSUME if (assumed and v is not None) else None)
-for k in ("RUN",):
+for k in ("RUN", "APPROVED"):
     dvr = DataValidation(type="list", formula1='"Y,N"')
     we.add_data_validation(dvr)
     dvr.add(f"{CL(WK[k])}6:{CL(WK[k])}{5 + len(wells)}")
@@ -368,6 +387,9 @@ ccols = [
     ("D_RATE", "PROSPER vs test rate", 9, "0.0%"),
     ("D_BHP", "PROSPER BHP - native Pwf (psi)", 10, "0.0"),
     ("D_PI", "PROSPER PI / native II", 9, "0.000"),
+    ("CAL_PI", "Last converged PROSPER PI (calibration)", 11, "0.000"),
+    ("PI_STATE", "PROSPER PI status", 13, None),
+    ("CAL_SIG_NOW", "Input signature now (compared with the one stored at calibration)", 40, None),
 ]
 CK = {k: i + 1 for i, (k, *_r) in enumerate(ccols)}
 for i, (k, h, w, f) in enumerate(ccols, 1):
@@ -379,6 +401,9 @@ for i, (k, h, w, f) in enumerate(ccols, 1):
 ca.row_dimensions[4].height = 58
 ca.freeze_panes = "B6"
 CROW = {}
+# Inputs that define the PROSPER model a calibrated PI belongs to (plus the test point).
+SIG_KEYS = ["PRES", "TRES", "WHT", "WC", "MD_PERF", "TVD_PERF", "TBG_MD", "TBG_ID", "TBG_ROUGH", "SAL_PPM",
+            "GAS_SG", "H2S", "CO2", "CAL_START", "CAL_END"]
 
 
 def cref(key, row, absolute=True):
@@ -412,8 +437,15 @@ for n, w in enumerate(wells):
         "PR_RATE": f'=IFERROR(IF(INDEX(Prosper_Results!$E:$E,MATCH({C("WELL")},Prosper_Results!$A:$A,0))="","",INDEX(Prosper_Results!$E:$E,MATCH({C("WELL")},Prosper_Results!$A:$A,0))),"")',
         "PR_BHP": f'=IFERROR(IF(INDEX(Prosper_Results!$F:$F,MATCH({C("WELL")},Prosper_Results!$A:$A,0))="","",INDEX(Prosper_Results!$F:$F,MATCH({C("WELL")},Prosper_Results!$A:$A,0))),"")',
         "D_RATE": f'=IF(AND(ISNUMBER({C("PR_RATE")}),ISNUMBER({C("TEST_RATE")})),{C("PR_RATE")}/{C("TEST_RATE")}-1,"")',
-        "PI_PUSH": (f'=IF(ISNUMBER({C("PR_PI")}),{C("PR_PI")},IF(ISNUMBER({C("II_CAL")}),{C("II_CAL")},""))' if not gas
-                    else f'=IF(ISNUMBER({C("PR_PI")}),{C("PR_PI")},"")'),
+        "CAL_PI": f'=IFERROR(IF(INDEX(Prosper_Results!$M:$M,MATCH({C("WELL")},Prosper_Results!$A:$A,0))="","",INDEX(Prosper_Results!$M:$M,MATCH({C("WELL")},Prosper_Results!$A:$A,0))),"")',
+        "PI_STATE": (f'=IF(IFERROR(INDEX(Prosper_Results!$N:$N,MATCH({C("WELL")},Prosper_Results!$A:$A,0))&"","")="","NOT CALIBRATED",'
+                     f'IF(INDEX(Prosper_Results!$N:$N,MATCH({C("WELL")},Prosper_Results!$A:$A,0))&""={C("CAL_SIG_NOW")},"CURRENT","OUTDATED"))'),
+        "CAL_SIG_NOW": "=" + '&"|"&'.join(
+            [wref(k, wr) for k in SIG_KEYS]
+            + [f'IF(ISNUMBER({C("TEST_RATE")}),ROUND({C("TEST_RATE")},2),"")',
+               f'IF(ISNUMBER({C("TEST_WHP")}),ROUND({C("TEST_WHP")},3),"")']),
+        "PI_PUSH": (f'=IF(AND({C("PI_STATE")}="CURRENT",ISNUMBER({C("CAL_PI")})),{C("CAL_PI")},IF(ISNUMBER({C("II_CAL")}),{C("II_CAL")},""))' if not gas
+                    else f'=IF(AND({C("PI_STATE")}="CURRENT",ISNUMBER({C("CAL_PI")})),{C("CAL_PI")},"")'),
     }
     if not gas:
         S = f"({wref('SAL_PPM', wr)}/10000)"
@@ -441,7 +473,7 @@ for n, w in enumerate(wells):
         f["D_PI"] = "n/a"
     for k, colno in CK.items():
         v = f.get(k, "")
-        font = F_LINK if k in ("WELL", "TYPE", "TEST_WHT", "PRES", "PR_PI", "PR_RATE", "PR_BHP") else F_CALC
+        font = F_LINK if k in ("WELL", "TYPE", "TEST_WHT", "PRES", "PR_PI", "PR_RATE", "PR_BHP", "CAL_PI") else F_CALC
         cell = put(ca, r, colno, v, font, ccols[colno - 1][3])
         if v == "n/a":
             cell.font = F_N
@@ -450,6 +482,8 @@ LASTC = 5 + len(wells)
 ca.cell(LASTC + 2, 1, "Native model assumes fresh-water-like density from salinity at standard conditions (no P/T correction), "
         "constant viscosity, tubing to mid-perf MD, no choke loss below the IWHP gauge.").font = F_N
 ca.cell(LASTC + 3, 1, "Implied skin uses the Wells reservoir inputs (k, h, re, rw), which are ASSUMED placeholders: interpret only after replacing them.").font = F_N
+ca.cell(LASTC + 4, 1, "PI_STATE: CURRENT = the last converged PROSPER PI was calibrated with today's inputs and test point; OUTDATED = an input "
+        "in CAL_SIG_NOW changed since, so PI_PUSH falls back to the native II until you recalibrate.").font = F_N
 
 # ---------------------------------------------------------------- Daily_Monitor data + formulas
 TOLR = "Control!$C$16"
@@ -472,7 +506,7 @@ for w in wells:
         R, P = f"{rc}{r}", f"{pc}{r}"
         dm.cell(r, b + 2, (
             f'=IF(OR(NOT(ISNUMBER({R})),NOT(ISNUMBER({P}))),"MISSING",IF({R}<=0,"SHUT-IN",'
-            f'IF(ABS({R}/{cref("MED_RATE", cr)}-1)>{TOLR},"RATE OUTLIER",'
+            f'IF(IF(N({cref("MED_RATE", cr)})>0,ABS({R}/{cref("MED_RATE", cr)}-1)>{TOLR},FALSE),"RATE OUTLIER",'
             f'IF(ABS({P}-{cref("MED_WHP", cr)})>{TOLP},"WHP OUTLIER","OK"))))')).font = F_CALC
         if gas:
             continue
@@ -480,15 +514,16 @@ for w in wells:
         PH, PRES, II, K = cref("PH", cr), cref("PRES", cr), cref("II_CAL", cr), cref("KFRIC", cr)
         pwf = f"{CL(b + 3)}{r}"
         mdl = f"{CL(b + 4)}{r}"
-        dm.cell(r, b + 3, f'=IF({Q}="OK",{P}+{PH}-{K}*{R}^2,"")').number_format = "#,##0.0"
+        dm.cell(r, b + 3, f'=IF(AND({Q}="OK",ISNUMBER({K})),{P}+{PH}-{K}*{R}^2,"")').number_format = "#,##0.0"
         dm.cell(r, b + 4, f'=IF(AND({Q}="OK",ISNUMBER({II}),ISNUMBER({K})),'
-                          f'IF({P}+{PH}-{PRES}<=0,0,(SQRT(1+4*{II}^2*{K}*({P}+{PH}-{PRES}))-1)/(2*{II}*{K})),"")'
+                          f'IF({P}+{PH}-{PRES}<=0,0,IF({K}<=0,{II}*({P}+{PH}-{PRES}),'
+                          f'(SQRT(1+4*{II}^2*{K}*({P}+{PH}-{PRES}))-1)/(2*{II}*{K}))),"")'
                 ).number_format = "#,##0"
         dm.cell(r, b + 5, f'=IF(AND(ISNUMBER({mdl}),N({mdl})>0),{R}/{mdl},"")').number_format = "0.000"
         prev_c = f"{CL(b + 6)}{r - 1}" if i else "0"
         prev_h = f"{CL(b + 7)}{r - 1}" if i else "0"
         dm.cell(r, b + 6, f'={prev_c}+IF({Q}="OK",{R},0)').number_format = "#,##0"
-        dm.cell(r, b + 7, f'={prev_h}+IF({Q}="OK",{pwf}-{PRES},0)').number_format = "#,##0"
+        dm.cell(r, b + 7, f'={prev_h}+IF(AND({Q}="OK",ISNUMBER({pwf})),{pwf}-{PRES},0)').number_format = "#,##0"
         for j in range(3, 8):
             dm.cell(r, b + j).font = F_CALC
 
@@ -564,7 +599,13 @@ hdr(se, OR0 + 1, 6, "Native Pwf (psig)")
 hdr(se, OR0 + 1, 7, "PROSPER rate")
 hdr(se, OR0 + 1, 8, "PROSPER BHP")
 hdr(se, OR0 + 1, 9, "Rate diff")
-se.cell(OR0, 10, "Native: solved by interpolating the VLP and IPR curves on the rate grid (first crossing).").font = F_N
+hdr(se, OR0 + 1, 10, "IWHP used by PROSPER run")
+put(se, OR0, 7, "PROSPER run for:", F_B)
+put(se, OR0, 8, None, F_LINK)
+put(se, OR0, 9, (f'=IF(H{OR0}="","(no PROSPER run)",IF(AND(H{OR0}=$B$4,SUMPRODUCT(--(J{OR0 + 2}:J{OR0 + 6}<>D{OR0 + 2}:D{OR0 + 6}))=0),'
+                 f'"PROSPER points match this well","STALE: PROSPER points are for "&H{OR0}&" / other IWHP cases - rerun WHP sensitivity"))'), F_CALC)
+se.cell(OR0 + 8, 4, "Native: solved by interpolating the VLP and IPR curves on the rate grid (first crossing). "
+        "PROSPER columns G:H and J are written by the macro; Rate diff is blank when they belong to another well or other IWHP cases.").font = F_N
 for j in range(len(WHPS)):
     r = OR0 + 2 + j
     vc = CL(10 + j)
@@ -576,11 +617,14 @@ for j in range(len(WHPS)):
     q2 = f"INDEX($D$4:$D${3 + NQ},{k}+1)"
     d1 = f"(INDEX(${vc}$4:${vc}${3 + NQ},{k})-INDEX($I$4:$I${3 + NQ},{k}))"
     d2 = f"(INDEX(${vc}$4:${vc}${3 + NQ},{k}+1)-INDEX($I$4:$I${3 + NQ},{k}+1))"
-    put(se, r, 5, f'=IFERROR(IF({k}=0,0,IF({k}>={NQ},"> grid",{q1}+({q2}-{q1})*{d1}/({d1}-{d2}))),"")', fmt="#,##0")
+    dlast = f"(INDEX(${vc}$4:${vc}${3 + NQ},{NQ})-INDEX($I$4:$I${3 + NQ},{NQ}))"
+    put(se, r, 5, f'=IFERROR(IF({k}=0,0,IF({k}>={NQ},IF({dlast}=0,INDEX($D$4:$D${3 + NQ},{NQ}),"> grid"),'
+                  f'{q1}+({q2}-{q1})*{d1}/({d1}-{d2}))),"")', fmt="#,##0")
     put(se, r, 6, f'=IF(ISNUMBER(E{r}),$B$6+E{r}/$B$8,"")', fmt="#,##0")
     put(se, r, 7, None, F_LINK, "#,##0")
     put(se, r, 8, None, F_LINK, "#,##0")
-    put(se, r, 9, f'=IF(AND(ISNUMBER(G{r}),ISNUMBER(E{r}),N(E{r})>0),G{r}/E{r}-1,"")', fmt="0.0%")
+    put(se, r, 9, f'=IF(AND(ISNUMBER(G{r}),ISNUMBER(E{r}),N(E{r})>0,$H${OR0}=$B$4,J{r}=D{r}),G{r}/E{r}-1,"")', fmt="0.0%")
+    put(se, r, 10, None, F_LINK, "0")
 
 ch = ScatterChart()
 ch.title = "Native VLP (by IWHP) vs IPR - selected well"
@@ -629,13 +673,12 @@ for i in range(NDAY):
     idx = i + 1
 
     def g(off):
-        return f"INDEX({area},{idx},$D$2+{off})"
-    put(pl, r, 1, f"=Daily_Monitor!$A${dr_}", F_LINK, "dd-mmm-yyyy")
+        return f"INDEX({area},ROW()-4,$D$2+{off})"
+    put(pl, r, 1, f"=Daily_Monitor!$A{dr_}", F_LINK, "dd-mmm-yyyy")
     put(pl, r, 2, f'=IF({g(3)}="OK",{g(1)},NA())', fmt="#,##0")
     put(pl, r, 3, f'=IF(ISNUMBER({g(5)}),{g(5)},NA())', fmt="#,##0")
     put(pl, r, 4, f'=IF(ISNUMBER({g(6)}),{g(6)},NA())', fmt="0.000")
-    lo_idx = max(1, idx - 29)
-    put(pl, r, 5, f'=IFERROR(AVERAGEIF(INDEX({area},{lo_idx},$D$2+6):INDEX({area},{idx},$D$2+6),">0"),NA())', fmt="0.000")
+    put(pl, r, 5, f'=IFERROR(AVERAGEIF(INDEX({area},MAX(1,ROW()-33),$D$2+6):INDEX({area},ROW()-4,$D$2+6),">0"),NA())', fmt="0.000")
     put(pl, r, 6, f"={g(7)}", fmt="#,##0")
     put(pl, r, 7, f"={g(8)}", fmt="#,##0")
     put(pl, r, 8, f'=IF({g(3)}="OK",{g(2)},NA())', fmt="0.0")
@@ -689,8 +732,11 @@ pm["A2"].font = F_N
 pm["A3"] = ("Direction: PUSH = Excel -> PROSPER before calc;  PULL = PROSPER -> Prosper_Readback;  RESULT = read after each calc;  "
             "RUN = set before each calc (value from Calibration / sensitivity loop).  Applies to: WATER, GAS or ALL.")
 pm["A3"].font = F_N
+pm["A4"] = ("Paste OpenServer strings in column G only. Required = Y: a failed / blank row stops that well (no calculation, no save). "
+            "Required = N: failure is logged as a warning.")
+pm["A4"].font = F_N
 mh = [("Active", 7), ("Direction", 9), ("Applies to", 9), ("Key", 12), ("Excel sheet", 12), ("Excel field key", 14),
-      ("OpenServer tag", 52), ("Units (PROSPER)", 12), ("Description", 44)]
+      ("OpenServer tag", 52), ("Units (PROSPER)", 12), ("Description", 44), ("Required (Y/N)", 9)]
 for j, (h, w) in enumerate(mh, 1):
     hdr(pm, 5, j, h, w)
 maprows = [
@@ -724,14 +770,23 @@ maprows = [
     ("N", "PUSH", "GAS", "PI", "Calibration", "PI_PUSH", "(paste gas IPR C / PI tag)", "", "Gas injector IPR coefficient - set the tag and Active = Y to calibrate AGI wells"),
 ]
 MAPROW = {}
+
+
+def required(row):
+    """PUSH / RUN / RESULT rows must succeed (N for PI: PROSPER keeps its own PI when no II is available). PULL is diagnostic."""
+    if row[1] == "PULL" or row[3] == "PI":
+        return "N"
+    return "Y"
+
+
 for i, row in enumerate(maprows):
     r = 6 + i
-    for j, v in enumerate(row, 1):
+    for j, v in enumerate(list(row) + [required(row)], 1):
         cell = put(pm, r, j, v, F_IN)
         if j == 7:
             cell.fill = FILL_ASSUME
     MAPROW.setdefault((row[1], row[2], row[3]), r)
-for colno, lst in ((1, "Y,N"), (2, "PUSH,PULL,RESULT,RUN"), (3, "ALL,WATER,GAS")):
+for colno, lst in ((1, "Y,N"), (2, "PUSH,PULL,RESULT,RUN"), (3, "ALL,WATER,GAS"), (10, "Y,N")):
     d = DataValidation(type="list", formula1=f'"{lst}"')
     pm.add_data_validation(d)
     d.add(f"{CL(colno)}6:{CL(colno)}200")
@@ -742,11 +797,14 @@ pm.cell(6 + len(maprows) + 1, 1, "Add rows freely (up to row 200). Indexed tags 
 pr = wb.create_sheet("Prosper_Results")
 pr["A1"] = "PROSPER RESULTS  -  written by macros (one row per well; last run)"
 pr["A1"].font = F_T
-pr["A2"] = "Columns A-F are read by Calibration via INDEX/MATCH. Do not move them."
+pr["A2"] = "Columns A-F, M and N are read by Calibration via INDEX/MATCH. Do not move them."
 pr["A2"].font = F_N
 rh = [("WELL", "Well", 9), ("RUN_TIME", "Run time", 17), ("ACTION", "Last action", 16), ("PR_PI", "PROSPER PI (last run / matched)", 11),
       ("PR_RATE", "PROSPER rate at test IWHP", 12), ("PR_BHP", "PROSPER BHP (psig)", 11), ("ITER", "Iterations", 9),
-      ("ERR", "Final rate error", 10), ("STATUS", "Status / message", 50)]
+      ("ERR", "Final rate error", 10), ("STATUS", "Status / message", 50),
+      ("PI_FILE", "PI found in .Out when opened", 11), ("RESULT_TIME", "Time of rate / BHP results", 17),
+      ("CAL_TIME", "Last converged calibration", 17), ("CAL_PI", "Calibrated PI", 11),
+      ("CAL_SIG", "Input signature at calibration", 40), ("LAST_BACKUP", "Last backup before save", 50)]
 for j, (k, h, w) in enumerate(rh, 1):
     hdr(pr, 3, j, h, w)
     c = pr.cell(4, j, k)
@@ -755,13 +813,17 @@ for j, (k, h, w) in enumerate(rh, 1):
 for i, w in enumerate(wells):
     r = 5 + i
     put(pr, r, 1, w, F_IN)
-    for j in range(2, 10):
+    for j in range(2, len(rh) + 1):
         put(pr, r, j, None, F_LINK)
     pr.cell(r, 2).number_format = "dd-mmm-yyyy hh:mm"
     pr.cell(r, 4).number_format = "0.000"
     pr.cell(r, 5).number_format = "#,##0.0"
     pr.cell(r, 6).number_format = "#,##0.0"
     pr.cell(r, 8).number_format = "0.00%"
+    pr.cell(r, 10).number_format = "0.000"
+    pr.cell(r, 11).number_format = "dd-mmm-yyyy hh:mm"
+    pr.cell(r, 12).number_format = "dd-mmm-yyyy hh:mm"
+    pr.cell(r, 13).number_format = "0.000"
 pr.freeze_panes = "B5"
 
 # ================================================================ Prosper_Readback

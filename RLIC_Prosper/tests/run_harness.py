@@ -3,8 +3,8 @@ Usage: python3 run_harness.py <workbook.xlsx> <module.bas> <workdir> [test_file.
 
 Test-only changes applied to a copy of the module (the .bas file is not modified):
   CreateObject("PX32.OpenServer.1") -> MakeMock()   (mock_class.bas)
-  "\" path separator -> "/"                         (Linux paths)
   MsgBox -> TestMsg, GetOpenFilename -> gImportFile  (no dialogs in headless mode)
+Paths: the module takes its separator from the folder on Control, so Linux paths work as they are.
 """
 import sys, os, re, time, shutil, subprocess, json, uno
 from com.sun.star.beans import PropertyValue
@@ -51,8 +51,6 @@ code = open(BAS, encoding="utf-8").read().replace("\r\n", "\n")
 code = re.sub(r'^Attribute VB_Name.*\n', '', code, flags=re.M)
 transforms = [
     ('CreateObject("PX32.OpenServer.1")', 'MakeMock()'),
-    ('& "\\" & f', '& "/" & f'),
-    ('Right$(Folder, 1) = "\\"', 'Right$(Folder, 1) = "/"'),
 ]
 for a, b in transforms:
     assert a in code, a
@@ -112,7 +110,11 @@ setc("Control", "C6", os.path.join(FILES, "TEMPLATE.Out"))
 
 results = {"S": S, "HERE_T": HERE, "doc": doc, "call": call, "rows": rows, "setc": setc, "cell": cell, "wells": wells, "FILES": FILES}
 TEST = sys.argv[4] if len(sys.argv) > 4 else os.path.join(HERE, "test_macros.py")
-exec(open(TEST).read(), results)
-
-doc.close(True)
-proc.terminate()
+try:
+    exec(open(TEST).read(), results)
+finally:                      # always stop LibreOffice, also when a test crashes
+    try:
+        doc.close(True)
+    except Exception:
+        pass
+    proc.terminate()

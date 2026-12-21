@@ -1,6 +1,7 @@
 Attribute VB_Name = "RLIC_Prosper_Link"
 '==============================================================================
 ' RLIC injector well model  -  Excel <-> PROSPER link via Petex OpenServer
+' Version V2 (audit corrections, 21-Dec-2026)
 '
 ' Import into RLIC_Prosper_Well_Model (saved as .xlsm):
 '   Alt+F11 > File > Import File > RLIC_Prosper_Link.bas, then run InstallButtons.
@@ -12,17 +13,26 @@ Attribute VB_Name = "RLIC_Prosper_Link"
 ' Control sheet, so no OpenServer string is hard-coded here.
 ' Public macros:
 '   InstallButtons          - adds buttons to the Control sheet
-'   CreateFilesFromTemplate - copies the template .Out for each missing well file
-'   PushInputs              - Excel -> PROSPER (PUSH rows), saves if Control!C10 = Y
+'   CreateFilesFromTemplate - copies the water / gas template .Out for each missing well file
+'   PushInputs              - Excel -> PROSPER (PUSH rows) for APPROVED wells; saves only if
+'                             Control!C10 = Y, every required input was pushed and a backup was made
 '   PullInputs              - PROSPER -> Prosper_Readback (PULL rows)
 '   RunAtTestIWHP           - sets RUN rows, runs the System calc, reads RESULT rows
 '   CalibratePI             - tunes the PI tag until the PROSPER rate = test rate
 '   PushCalibrateAll        - PushInputs + CalibratePI in one pass per well
 '   WHPSensitivity          - runs PROSPER at the IWHP cases on Sensitivity!J2:N2
-'   ImportStatusData        - loads an RLIC status workbook into Daily_Monitor
+'   ImportStatusData        - loads an RLIC status workbook into Daily_Monitor (extends the dates)
+'   ExtendDateRange         - adds empty days to Daily_Monitor / Plot up to today
 '
-' Every time a .Out file is opened, the Excel inputs are re-pushed when
-' Control!C21 = Y. Unsaved pushes are therefore never lost when the next macro
+' Protection rules (V2):
+'   * Only wells with Wells!APPROVED = Y are pushed to PROSPER or saved. Other wells
+'     run on the inputs already in their .Out file, and the status says so.
+'   * Prosper_Map column J (Required): a required row that fails stops that well
+'     (no calculation, no calibration, no save). Required = N rows only warn.
+'   * A save needs Control!C10 = Y, an APPROVED well, complete required inputs /
+'     results and a successful timestamped backup copy (Control!C26).
+' Every time a .Out file is opened, the Excel inputs of APPROVED wells are re-pushed
+' when Control!C21 = Y, so unsaved pushes are never lost when the next macro
 ' reopens the file.
 '==============================================================================
 Option Explicit
@@ -44,6 +54,8 @@ Private Const SH_RB As String = "Prosper_Readback"
 Private Const SH_LOG As String = "Log"
 Private Const SH_DM As String = "Daily_Monitor"
 Private Const SH_SENS As String = "Sensitivity"
+Private Const SH_PLOT As String = "Plot"
+Private gInputsNote As String              ' which inputs the last prepared well used
 
 Private Const MAP_FIRST As Long = 6
 Private Const MAP_LAST As Long = 200
@@ -117,8 +129,88 @@ Private Function CtlNum(ByVal r As Long, ByVal dflt As Double) As Double
     If CtlNum <= 0 Then CtlNum = dflt
 End Function
 Private Function Folder() As String
-    Folder = Ctl(5)
-    If Right$(Folder, 1) = "\" Then Folder = Left$(Folder, Len(Folder) - 1)
+    Folder = TrimSep(Ctl(5))
+End Function
+
+' Path helpers. The separator follows the folder written on Control ("\" on Windows).
+Private Function PathSep(ByVal p As String) As String
+    If InStr(1, p, "/") > 0 And InStr(1, p, "\") = 0 Then PathSep = "/" Else PathSep = "\"
+End Function
+
+Private Function TrimSep(ByVal p As String) As String
+    p = Trim$(p)
+    Do While Len(p) > 1 And (Right$(p, 1) = "\" Or Right$(p, 1) = "/")
+        p = Left$(p, Len(p) - 1)
+    Loop
+    TrimSep = p
+End Function
+
+Private Function JoinPath(ByVal a As String, ByVal b As String) As String
+    a = TrimSep(a)
+    JoinPath = a & PathSep(a) & b
+End Function
+
+Private Function LastSepPos(ByVal f As String) As Long
+    Dim i As Long
+    For i = Len(f) To 1 Step -1
+        If Mid$(f, i, 1) = "\" Or Mid$(f, i, 1) = "/" Then
+            LastSepPos = i
+            Exit Function
+        End If
+    Next i
+End Function
+
+Private Function FolderOf(ByVal f As String) As String
+    Dim p As Long
+    p = LastSepPos(f)
+    If p > 1 Then FolderOf = Left$(f, p - 1)
+End Function
+
+Private Function FileNameOf(ByVal f As String) As String
+    FileNameOf = Mid$(f, LastSepPos(f) + 1)
+End Function
+
+Private Function FolderExists(ByVal p As String) As Boolean
+    On Error Resume Next
+    If Len(p) = 0 Then Exit Function
+    FolderExists = ((GetAttr(p) And vbDirectory) = vbDirectory)
+End Function
+
+' Creates the folder (and missing parent folders). True when it exists afterwards.
+Private Function EnsureFolder(ByVal p As String) As Boolean
+    Dim parent As String
+    On Error GoTo fail
+    p = TrimSep(p)
+    If Len(p) = 0 Then Exit Function
+    If FolderExists(p) Then
+        EnsureFolder = True
+        Exit Function
+    End If
+    parent = FolderOf(p)
+    If Len(parent) > 0 And Right$(parent, 1) <> ":" Then
+        If Not FolderExists(parent) Then
+            If Not EnsureFolder(parent) Then Exit Function
+        End If
+    End If
+    MkDir p
+    EnsureFolder = FolderExists(p)
+    Exit Function
+fail:
+    EnsureFolder = False
+End Function
+
+Private Function Two(ByVal n As Long) As String
+    Two = Right$("0" & CStr(n), 2)
+End Function
+
+' Day number of today (Now, not Date: Date is text in some Basic dialects).
+Private Function TodayNum() As Long
+    TodayNum = CLng(Int(CDbl(Now)))
+End Function
+
+' yyyymmdd_hhnnss (built by hand: no locale-dependent format codes)
+Private Function StampOf(ByVal d As Date) As String
+    StampOf = Year(d) & Two(Month(d)) & Two(Day(d)) & "_" & Two(Hour(d)) & Two(Minute(d)) & Two(Second(d))
 End Function
 
 '------------------------------------------------------------------------------
@@ -310,7 +402,8 @@ fail:
     DoSlowCmd = False
 End Function
 
-Private Function DoSet(ByVal tag As String, ByVal v As Variant, ByVal well As String) As Boolean
+Private Function DoSet(ByVal tag As String, ByVal v As Variant, ByVal well As String, _
+                       Optional ByVal warnOnly As Boolean = False) As Boolean
     Dim lErr As Long, s As String
     On Error GoTo fail
     If IsNum(v) Then
@@ -321,7 +414,7 @@ Private Function DoSet(ByVal tag As String, ByVal v As Variant, ByVal well As St
     lErr = Server.SetValue(tag, s)
     lErr = Server.GetLastError(GetAppName(tag))
     If lErr > 0 Then
-        LogLine well, "SET", tag, s, ErrText(lErr)
+        LogLine well, "SET", tag, s, IIf(warnOnly, "WARN: ", "") & ErrText(lErr)
         DoSet = False
     Else
         LogLine well, "SET", tag, s, "OK"
@@ -329,18 +422,19 @@ Private Function DoSet(ByVal tag As String, ByVal v As Variant, ByVal well As St
     End If
     Exit Function
 fail:
-    LogLine well, "SET", tag, s, "VBA error: " & Err.Description
+    LogLine well, "SET", tag, s, IIf(warnOnly, "WARN: ", "") & "VBA error: " & Err.Description
     DoSet = False
 End Function
 
-Private Function DoGet(ByVal tag As String, ByVal well As String, ByRef ok As Boolean) As String
+Private Function DoGet(ByVal tag As String, ByVal well As String, ByRef ok As Boolean, _
+                       Optional ByVal warnOnly As Boolean = False) As String
     Dim lErr As Long, s As String
     ok = False
     On Error GoTo fail
     s = CStr(Server.GetValue(tag))
     lErr = Server.GetLastError(GetAppName(tag))
     If lErr > 0 Then
-        LogLine well, "GET", tag, "", ErrText(lErr)
+        LogLine well, "GET", tag, "", IIf(warnOnly, "WARN: ", "") & ErrText(lErr)
     Else
         LogLine well, "GET", tag, s, "OK"
         ok = True
@@ -348,7 +442,7 @@ Private Function DoGet(ByVal tag As String, ByVal well As String, ByRef ok As Bo
     DoGet = s
     Exit Function
 fail:
-    LogLine well, "GET", tag, "", "VBA error: " & Err.Description
+    LogLine well, "GET", tag, "", IIf(warnOnly, "WARN: ", "") & "VBA error: " & Err.Description
 End Function
 
 ' GET that must return a number.
@@ -456,6 +550,12 @@ Private Function WellType(ByVal well As String) As String
     End If
 End Function
 
+' Wells!APPROVED = Y: the Excel inputs of this well may be written to its PROSPER file.
+Private Function WellApproved(ByVal well As String) As Boolean
+    Dim ok As Boolean
+    WellApproved = (UCase$(SafeStr(GetField(SH_WELLS, "APPROVED", well, ok, True))) = "Y")
+End Function
+
 Private Function RunWells() As Collection
     Dim ws As Worksheet, wc As Long, rc As Long, r As Long, col As New Collection
     Set ws = ThisWorkbook.Worksheets(SH_WELLS)
@@ -474,10 +574,10 @@ Private Function WellFile(ByVal well As String) As String
     f = SafeStr(GetField(SH_WELLS, "PROSPER_FILE", well, ok, True))
     If Len(f) = 0 Then
         WellFile = ""
-    ElseIf InStr(1, f, ":") > 0 Or Left$(f, 2) = "\\" Then
+    ElseIf InStr(1, f, ":") > 0 Or Left$(f, 2) = "\\" Or Left$(f, 1) = "/" Then
         WellFile = f
     Else
-        WellFile = Folder() & "\" & f
+        WellFile = JoinPath(Folder(), f)
     End If
 End Function
 
@@ -499,6 +599,11 @@ Private Function TagUsable(ByVal tag As String) As Boolean
     TagUsable = (Len(tag) > 0 And Left$(tag, 1) <> "(")
 End Function
 
+' Prosper_Map column J. Blank counts as required (safe side).
+Private Function MapRequired(ByVal ws As Worksheet, ByVal r As Long) As Boolean
+    MapRequired = (UCase$(SafeStr(ws.Cells(r, 10).Value)) <> "N")
+End Function
+
 ' Find the tag for a key / direction / well type. Returns "" if no active row.
 Private Function MapTag(ByVal key As String, ByVal direction As String, ByVal wtype As String) As String
     Dim ws As Worksheet, r As Long
@@ -516,36 +621,51 @@ Private Function MapTag(ByVal key As String, ByVal direction As String, ByVal wt
     Next r
 End Function
 
-' Apply every active map row of one direction for a well.
+' Apply every active map row of one direction for a well (skipKey: a key to leave out).
 ' PUSH / RUN : Excel field -> SetValue.   RESULT : GetValue -> Excel field.
-' Returns False if any value was missing or any call failed.
-Private Function ApplyMap(ByVal direction As String, ByVal well As String) As Boolean
+' Returns False if a REQUIRED row (Prosper_Map column J) was missing or failed.
+' Optional rows (Required = N) only log a warning.
+Private Function ApplyMap(ByVal direction As String, ByVal well As String, _
+                          Optional ByVal skipKey As String = "") As Boolean
     Dim ws As Worksheet, r As Long, wtype As String, tag As String, sh As String, fld As String
-    Dim v As Variant, ok As Boolean, s As String, allOk As Boolean
+    Dim v As Variant, ok As Boolean, s As String, allOk As Boolean, req As Boolean, key As String
     Set ws = ThisWorkbook.Worksheets(SH_MAP)
     wtype = WellType(well)
     allOk = True
     For r = MAP_FIRST To MAP_LAST
         If UCase$(SafeStr(ws.Cells(r, 1).Value)) = "Y" _
            And UCase$(SafeStr(ws.Cells(r, 2).Value)) = direction Then
-            If MapApplies(SafeStr(ws.Cells(r, 3).Value), wtype) Then
+            key = SafeStr(ws.Cells(r, 4).Value)
+            If MapApplies(SafeStr(ws.Cells(r, 3).Value), wtype) _
+               And Not (Len(skipKey) > 0 And UCase$(key) = UCase$(skipKey)) Then
                 sh = SafeStr(ws.Cells(r, 5).Value)
                 fld = SafeStr(ws.Cells(r, 6).Value)
                 tag = SafeStr(ws.Cells(r, 7).Value)
-                If TagUsable(tag) Then
+                req = MapRequired(ws, r)
+                If Not TagUsable(tag) Then
+                    If req Then
+                        LogLine well, direction, key, tag, "Required Prosper_Map row has no usable OpenServer tag (column G)"
+                        allOk = False
+                    End If
+                Else
                     Select Case direction
                         Case "PUSH", "RUN"
-                            v = GetField(sh, fld, well, ok)
-                            If ok Then
-                                If Not DoSet(tag, v, well) Then allOk = False
-                            Else
-                                allOk = False
+                            v = GetField(sh, fld, well, ok, True)
+                            If Not ok Then
+                                If req Then
+                                    LogLine well, direction, sh & "!" & fld, "", "Required input is blank / n/a / an error - not sent"
+                                    allOk = False
+                                Else
+                                    LogLine well, direction, sh & "!" & fld, "", "WARN: optional input is blank / n/a - not sent"
+                                End If
+                            ElseIf Not DoSet(tag, v, well, Not req) Then
+                                If req Then allOk = False
                             End If
                         Case "RESULT"
-                            s = DoGet(tag, well, ok)
+                            s = DoGet(tag, well, ok, Not req)
                             If ok Then
                                 SetField sh, fld, well, ToNum(s)
-                            Else
+                            ElseIf req Then
                                 allOk = False
                             End If
                     End Select
@@ -570,18 +690,121 @@ Private Function OpenWell(ByVal well As String) As Boolean
     OpenWell = DoSlowCmd(Replace(Ctl(7), "{file}", f), well)
 End Function
 
-' Open the well file and (Control!C21 = Y) re-push the Excel inputs.
+' Open the well file, record the PI found in it, then re-push the Excel inputs when
+' Control!C21 = Y and the well is APPROVED. A required input that cannot be pushed
+' stops the well (False). gInputsNote says which inputs the calculation uses.
 Private Function PrepareWell(ByVal well As String) As Boolean
+    gInputsNote = ""
     If Not OpenWell(well) Then Exit Function
-    If UCase$(Ctl(21)) = "Y" Then
-        If Not ApplyMap("PUSH", well) Then LogLine well, "PUSH", "", "", "WARN: some inputs were not pushed"
+    ReadFilePI well
+    If UCase$(Ctl(21)) <> "Y" Then
+        gInputsNote = "inputs as found in the .Out file (Control!C21 = N)"
+    ElseIf Not WellApproved(well) Then
+        gInputsNote = "inputs as found in the .Out file (Wells!APPROVED = N)"
+        LogLine well, "PUSH", "", "", "WARN: Excel inputs not approved (Wells!APPROVED = N) - not pushed; PROSPER file inputs used"
+    ElseIf ApplyMap("PUSH", well) Then
+        gInputsNote = "Excel inputs pushed"
+    Else
+        gInputsNote = "required inputs could not be pushed"
+        LogLine well, "PUSH", "", "", "Required inputs could not be pushed - well stopped (see the rows above)"
+        Exit Function
     End If
     PrepareWell = Not gAbort
+End Function
+
+' Status text for a well that PrepareWell stopped.
+Private Function PrepFailMsg() As String
+    If Len(gInputsNote) > 0 Then
+        PrepFailMsg = "Stopped: " & gInputsNote & " - nothing calculated or saved, see Log"
+    Else
+        PrepFailMsg = "Could not open PROSPER file - see Log"
+    End If
 End Function
 
 Private Function SaveWell(ByVal well As String) As Boolean
     SaveWell = DoSlowCmd(Replace(Ctl(8), "{file}", WellFile(well)), well)
 End Function
+
+' Copy every file of the well model (<name>.*) to the backup folder with a time stamp.
+Private Function BackupWellFile(ByVal well As String, ByRef info As String) As Boolean
+    Dim f As String, src As String, baseName As String, bdir As String, stamp As String
+    Dim names As New Collection, nm As String, n As Variant, ext As String, p As Long, dst As String
+    On Error GoTo fail
+    f = WellFile(well)
+    src = FolderOf(f)
+    baseName = FileNameOf(f)
+    For p = Len(baseName) To 1 Step -1
+        If Mid$(baseName, p, 1) = "." Then
+            baseName = Left$(baseName, p - 1)
+            Exit For
+        End If
+    Next p
+    bdir = TrimSep(Ctl(26))
+    If Len(bdir) = 0 Then bdir = JoinPath(Folder(), "Backup")
+    If Not EnsureFolder(bdir) Then
+        LogLine well, "BACKUP", bdir, "", "Backup folder could not be created - save cancelled"
+        Exit Function
+    End If
+    stamp = StampOf(Now)
+    nm = Dir$(JoinPath(src, baseName & ".*"))
+    Do While Len(nm) > 0
+        names.Add nm
+        nm = Dir$()
+    Loop
+    If names.Count = 0 Then
+        LogLine well, "BACKUP", f, "", "Model file not found - save cancelled"
+        Exit Function
+    End If
+    For Each n In names
+        ext = Mid$(CStr(n), Len(baseName) + 1)
+        dst = JoinPath(bdir, baseName & "_" & stamp & ext)
+        FileCopy JoinPath(src, CStr(n)), dst
+        LogLine well, "BACKUP", dst, "", "OK"
+        If Len(info) > 0 Then info = info & "; "
+        info = info & dst
+    Next n
+    BackupWellFile = True
+    Exit Function
+fail:
+    LogLine well, "BACKUP", dst, "", "Backup copy failed: " & Err.Description & " - save cancelled"
+    BackupWellFile = False
+End Function
+
+' Saves the .Out only when allowed: Control!C10 = Y, the well is APPROVED, the
+' required inputs / results are complete (complete = True) and a backup was made.
+' Returns the text added to the status message.
+Private Function SaveIfAllowed(ByVal well As String, ByVal complete As Boolean) As String
+    Dim info As String
+    If UCase$(Ctl(10)) <> "Y" Then
+        SaveIfAllowed = "not saved (Control!C10 = N: PROSPER memory only)"
+    ElseIf Not WellApproved(well) Then
+        SaveIfAllowed = "not saved (Wells!APPROVED = N)"
+    ElseIf Not complete Then
+        SaveIfAllowed = "NOT SAVED: required inputs / results incomplete"
+        LogLine well, "SAVE", "", "", "WARN: save skipped - required inputs or results are incomplete"
+    ElseIf Not BackupWellFile(well, info) Then
+        SaveIfAllowed = "NOT SAVED: backup copy failed"
+    ElseIf Not SaveWell(well) Then
+        SetField SH_RES, "LAST_BACKUP", well, info
+        SaveIfAllowed = "SAVE FAILED (backup kept: " & info & ")"
+    Else
+        SetField SH_RES, "LAST_BACKUP", well, info
+        SaveIfAllowed = "saved (backup: " & info & ")"
+    End If
+End Function
+
+' PI found in the .Out file when it was opened (before any push), for traceability.
+Private Sub ReadFilePI(ByVal well As String)
+    Dim tag As String, ok As Boolean, s As String
+    tag = MapTag(Ctl(12), "PUSH", WellType(well))
+    If Len(tag) = 0 Then Exit Sub
+    s = DoGet(tag, well, ok, True)
+    If ok And IsNumText(s) Then
+        SetField SH_RES, "PI_FILE", well, Val(s)
+    Else
+        SetField SH_RES, "PI_FILE", well, Empty
+    End If
+End Sub
 
 Private Function RunCalc(ByVal well As String) As Boolean
     RunCalc = DoSlowCmd(Ctl(9), well)
@@ -593,12 +816,13 @@ Private Sub WriteResult(ByVal well As String, ByVal action As String, ByVal stat
     SetField SH_RES, "STATUS", well, status
 End Sub
 
-' Clear the per-run result fields (not PR_PI, which feeds Calibration!PI_PUSH).
+' Clear the per-run result fields (not PR_PI or the calibration record).
 Private Sub ClearRunResults(ByVal well As String)
     SetField SH_RES, "PR_RATE", well, Empty
     SetField SH_RES, "PR_BHP", well, Empty
     SetField SH_RES, "ITER", well, Empty
     SetField SH_RES, "ERR", well, Empty
+    SetField SH_RES, "RESULT_TIME", well, Empty
 End Sub
 
 ' Read the current PI from PROSPER into Prosper_Results (tag of the PUSH row of the knob key).
@@ -622,15 +846,19 @@ Public Sub PushInputs()
         For Each w In RunWells()
             If gAbort Then Exit For
             SetStatus T & ": " & w
-            If OpenWell(CStr(w)) Then
+            If Not WellApproved(CStr(w)) Then
+                LogLine CStr(w), "PUSH", "", "", "WARN: Excel inputs not approved (Wells!APPROVED = N) - nothing pushed"
+                WriteResult CStr(w), "PUSH", "Not pushed: Excel inputs not approved (Wells!APPROVED = N)"
+            ElseIf OpenWell(CStr(w)) Then
+                ReadFilePI CStr(w)
+                ClearRunResults CStr(w)              ' the model changes: old results no longer apply
                 ok = ApplyMap("PUSH", CStr(w))
-                msg = IIf(ok, "Inputs pushed", "Push finished with missing values / errors - see Log")
-                If UCase$(Ctl(10)) = "Y" Then
-                    If Not SaveWell(CStr(w)) Then msg = msg & "; SAVE FAILED"
+                If ok Then
+                    msg = "Inputs pushed"
                 Else
-                    msg = msg & " (not saved - PROSPER memory only, Control!C10 = N)"
+                    msg = "Push INCOMPLETE: required inputs failed - see Log"
                 End If
-                WriteResult CStr(w), "PUSH", msg
+                WriteResult CStr(w), "PUSH", msg & "; " & SaveIfAllowed(CStr(w), ok)
             Else
                 WriteResult CStr(w), "PUSH", "Could not open PROSPER file"
             End If
@@ -660,6 +888,7 @@ Public Sub PullInputs()
             If gAbort Then Exit For
             SetStatus T & ": " & w
             If OpenWell(CStr(w)) Then
+                ReadFilePI CStr(w)
                 wtype = WellType(CStr(w))
                 For r = MAP_FIRST To MAP_LAST
                     If UCase$(SafeStr(mp.Cells(r, 1).Value)) = "Y" _
@@ -715,19 +944,20 @@ Public Sub RunAtTestIWHP()
             ClearRunResults CStr(w)
             If PrepareWell(CStr(w)) Then
                 If Not ApplyMap("RUN", CStr(w)) Then
-                    msg = "Run conditions missing (test IWHP / temperature) - calculation skipped"
+                    msg = "Run conditions missing or not set (test IWHP / temperature) - calculation skipped"
                     LogLine CStr(w), "RUN", "", "", msg
                 ElseIf Not RunCalc(CStr(w)) Then
                     msg = "System calculation failed - see Log"
                 ElseIf Not ApplyMap("RESULT", CStr(w)) Then
-                    msg = "Calculation done but some results could not be read - see Log"
+                    msg = "Calculation done but required results could not be read - see Log"
                 Else
                     msg = "System calc OK"
+                    SetField SH_RES, "RESULT_TIME", CStr(w), Now
                 End If
                 ReadPI CStr(w)
-                WriteResult CStr(w), "RUN", msg
+                WriteResult CStr(w), "RUN", msg & " [" & gInputsNote & "]"
             Else
-                WriteResult CStr(w), "RUN", "Could not open / prepare PROSPER file"
+                WriteResult CStr(w), "RUN", PrepFailMsg()
             End If
         Next w
     End If
@@ -753,14 +983,17 @@ End Function
 
 ' Secant search on the PI tag so that the PROSPER rate at test IWHP equals the test rate.
 ' Steps are limited to x0.1 .. x10; the best point is kept. Only a converged PI is
-' kept in PROSPER and saved; otherwise the original PI is restored.
+' recorded (Prosper_Results CAL_*) and may be saved; otherwise the PI that was in
+' PROSPER memory before the calibration is set back and the result says whether that worked.
 ' Returns a status message; failures are logged as errors, skips as warnings.
 Private Function CalibrateOne(ByVal well As String) As String
     Dim wtype As String, piTag As String, rateTag As String, target As Variant, v As Variant
     Dim ok As Boolean, x0 As Double, x1 As Double, x2 As Double, f0 As Double, f1 As Double
     Dim xBest As Double, fBest As Double, piOrig As Double, haveOrig As Boolean
-    Dim it As Long, maxIt As Long, tol As Double, msg As String, converged As Boolean
+    Dim it As Long, maxIt As Long, tol As Double, msg As String, converged As Boolean, resOk As Boolean
+    Dim note As String
 
+    note = " [" & gInputsNote & "]"
     wtype = WellType(well)
     piTag = MapTag(Ctl(12), "PUSH", wtype)
     rateTag = MapTag(Ctl(13), "RESULT", wtype)
@@ -772,15 +1005,15 @@ Private Function CalibrateOne(ByVal well As String) As String
     End If
     target = GetField(SH_CAL, Ctl(11), well, ok)
     If Not ok Then
-        CalibrateOne = CalFail(well, "No test rate (check calibration window / QC)")
+        CalibrateOne = CalFail(well, "No test rate (check calibration window / QC)") & note
         Exit Function
     End If
     If Not IsNum(target) Then
-        CalibrateOne = CalFail(well, "Test rate is not a number")
+        CalibrateOne = CalFail(well, "Test rate is not a number") & note
         Exit Function
     End If
     If target <= 0 Then
-        CalibrateOne = CalFail(well, "Test rate <= 0")
+        CalibrateOne = CalFail(well, "Test rate <= 0") & note
         Exit Function
     End If
     maxIt = CLng(CtlNum(15, 15))
@@ -788,24 +1021,29 @@ Private Function CalibrateOne(ByVal well As String) As String
     tol = CtlNum(14, 0.002)
 
     If Not ApplyMap("RUN", well) Then
-        CalibrateOne = CalFail(well, "Run conditions missing (test IWHP / temperature)")
+        CalibrateOne = CalFail(well, "Run conditions missing or not set (test IWHP / temperature) - calibration not started") & note
         Exit Function
     End If
 
-    ' PI currently in PROSPER (restored if calibration does not converge)
+    ' PI in PROSPER memory now (after any push). It is needed to undo a failed calibration,
+    ' so the calibration does not start without it.
     piOrig = DoGetNum(piTag, well, haveOrig)
+    If Not haveOrig Then
+        CalibrateOne = CalFail(well, "Current PI could not be read from PROSPER - calibration not started, nothing changed") & note
+        Exit Function
+    End If
 
     ' Starting PI: native calibrated value if available, otherwise the PROSPER value
     v = GetField(SH_CAL, "II_CAL", well, ok, True)
     If ok And IsNum(v) Then
         x0 = CDbl(v)
-    ElseIf haveOrig Then
+    Else
         x0 = piOrig
     End If
     If x0 <= 0 Then x0 = 1
 
     If Not EvalAtPI(well, piTag, rateTag, x0, target, f0) Then
-        CalibrateOne = CalFail(well, "PROSPER evaluation failed at start PI")
+        msg = CalFail(well, "PROSPER evaluation failed at start PI.")
         GoTo restore
     End If
     it = 1
@@ -821,7 +1059,7 @@ Private Function CalibrateOne(ByVal well As String) As String
         x1 = Clamp(x1, x0)
         Do
             If Not EvalAtPI(well, piTag, rateTag, x1, target, f1) Then
-                CalibrateOne = CalFail(well, "PROSPER evaluation failed during iteration " & it + 1)
+                msg = CalFail(well, "PROSPER evaluation failed during iteration " & it + 1 & ".")
                 GoTo restore
             End If
             it = it + 1
@@ -838,35 +1076,45 @@ Private Function CalibrateOne(ByVal well As String) As String
         ' Leave PROSPER at the best point and read its results
         If xBest <> x1 Then
             If Not EvalAtPI(well, piTag, rateTag, xBest, target, fBest) Then
-                CalibrateOne = CalFail(well, "PROSPER evaluation failed at best PI")
+                msg = CalFail(well, "PROSPER evaluation failed at best PI.")
                 GoTo restore
             End If
         End If
-        ApplyMap "RESULT", well
+        resOk = ApplyMap("RESULT", well)
         SetField SH_RES, "PR_PI", well, xBest
         SetField SH_RES, "ITER", well, it
         SetField SH_RES, "ERR", well, fBest
+        SetField SH_RES, "CAL_TIME", well, Now
+        SetField SH_RES, "CAL_PI", well, xBest
+        SetField SH_RES, "CAL_SIG", well, SafeStr(GetField(SH_CAL, "CAL_SIG_NOW", well, ok, True))
         msg = "Calibrated: PI = " & Format$(xBest, "0.000") & " in " & it & " runs"
-        If UCase$(Ctl(10)) = "Y" Then
-            If Not SaveWell(well) Then msg = msg & "; SAVE FAILED"
+        If resOk Then
+            SetField SH_RES, "RESULT_TIME", well, Now
         Else
-            msg = msg & " (not saved, Control!C10 = N)"
+            msg = msg & "; RESULTS INCOMPLETE: required rate / BHP could not be read - see Log"
+            LogLine well, "CALIBRATE", "", "", "PI converged, but required results could not be read"
         End If
-        CalibrateOne = msg
+        CalibrateOne = msg & "; " & SaveIfAllowed(well, resOk) & note
         Exit Function
     End If
     SetField SH_RES, "ITER", well, it
     SetField SH_RES, "ERR", well, fBest
-    CalibrateOne = CalFail(well, "NOT converged after " & it & " runs (best PI " & Format$(xBest, "0.000") & _
-                    ", rate error " & Format$(fBest, "0.0%") & "). Original PI restored, file not saved." & _
-                    " Check that the test rate is reachable at the test IWHP.")
+    msg = CalFail(well, "NOT converged after " & it & " runs (best PI " & Format$(xBest, "0.000") & _
+                  ", rate error " & Format$(fBest, "0.0%") & "). Check that the test rate is reachable at the test IWHP.")
 restore:
-    If haveOrig Then
-        If DoSet(piTag, piOrig, well) Then
-            SetField SH_RES, "PR_PI", well, piOrig
-            If RunCalc(well) Then ApplyMap "RESULT", well
+    ' Undo the trial PI in PROSPER memory. The .Out file is never saved on this path.
+    If DoSet(piTag, piOrig, well) Then
+        SetField SH_RES, "PR_PI", well, piOrig
+        If RunCalc(well) Then
+            If ApplyMap("RESULT", well) Then SetField SH_RES, "RESULT_TIME", well, Now
         End If
+        msg = msg & " PROSPER memory reset to the pre-calibration PI " & Format$(piOrig, "0.000") & "; file not saved."
+    Else
+        msg = msg & " WARNING: the pre-calibration PI " & Format$(piOrig, "0.000") & _
+              " could not be set back - PROSPER memory holds a trial PI; file not saved."
+        LogLine well, "CALIBRATE", piTag, piOrig, "Pre-calibration PI could not be set back in PROSPER memory"
     End If
+    CalibrateOne = msg & note
 End Function
 
 Private Function Clamp(ByVal x As Double, ByVal ref As Double) As Double
@@ -893,7 +1141,7 @@ Public Sub CalibratePI()
             If PrepareWell(CStr(w)) Then
                 WriteResult CStr(w), "CALIBRATE", CalibrateOne(CStr(w))
             Else
-                WriteResult CStr(w), "CALIBRATE", "Could not open / prepare PROSPER file"
+                WriteResult CStr(w), "CALIBRATE", PrepFailMsg()
             End If
         Next w
     End If
@@ -915,9 +1163,20 @@ Public Sub PushCalibrateAll()
             If gAbort Then Exit For
             SetStatus T & ": " & w
             ClearRunResults CStr(w)
-            If OpenWell(CStr(w)) Then
-                If Not ApplyMap("PUSH", CStr(w)) Then LogLine CStr(w), "PUSH", "", "", "WARN: some inputs were not pushed"
-                WriteResult CStr(w), "PUSH+CALIBRATE", CalibrateOne(CStr(w))
+            If Not WellApproved(CStr(w)) Then
+                LogLine CStr(w), "PUSH", "", "", "WARN: Excel inputs not approved (Wells!APPROVED = N) - well skipped"
+                WriteResult CStr(w), "PUSH+CALIBRATE", "Skipped: Excel inputs not approved (Wells!APPROVED = N). " & _
+                            "'Calibrate PI' calibrates on the inputs in the .Out file without pushing."
+            ElseIf OpenWell(CStr(w)) Then
+                ReadFilePI CStr(w)
+                If ApplyMap("PUSH", CStr(w)) Then
+                    gInputsNote = "Excel inputs pushed"
+                    WriteResult CStr(w), "PUSH+CALIBRATE", CalibrateOne(CStr(w))
+                Else
+                    LogLine CStr(w), "PUSH", "", "", "Required inputs could not be pushed - calibration not started"
+                    WriteResult CStr(w), "PUSH+CALIBRATE", "Stopped: required inputs could not be pushed - " & _
+                                "calibration not started, file not saved, see Log"
+                End If
             Else
                 WriteResult CStr(w), "PUSH+CALIBRATE", "Could not open PROSPER file"
             End If
@@ -954,17 +1213,24 @@ Public Sub WHPSensitivity()
     ElseIf Len(whpTag) = 0 Or Len(rateTag) = 0 Then
         LogLine well, "SENS", "", "", "No active IWHP (RUN) or RATE (RESULT) tag in Prosper_Map"
     ElseIf Connect() Then
+        ws.Cells(hdrRow - 1, 8).ClearContents          ' well the PROSPER points belong to
         For i = 1 To 5
             ws.Cells(hdrRow + i, 7).ClearContents
             ws.Cells(hdrRow + i, 8).ClearContents
+            ws.Cells(hdrRow + i, 10).ClearContents     ' IWHP used by the PROSPER run
         Next i
-        If PrepareWell(well) Then
-            If Not ApplyMap("RUN", well) Then LogLine well, "SENS", "", "", "WARN: some run conditions not set"
+        If Not PrepareWell(well) Then
+            LogLine well, "SENS", "", "", PrepFailMsg()
+        ElseIf Not ApplyMap("RUN", well, "IWHP") Then
+            LogLine well, "SENS", "", "", "Run conditions other than IWHP (e.g. temperature) could not be set - sensitivity stopped"
+        Else
+            ws.Cells(hdrRow - 1, 8).Value = well
             For i = 1 To 5
                 If gAbort Then Exit For
                 r = hdrRow + i
                 whp = ws.Cells(r, 4).Value
                 If IsNum(whp) Then
+                    ws.Cells(r, 10).Value = whp
                     If DoSet(whpTag, whp, well) Then
                         If RunCalc(well) Then
                             q = DoGetNum(rateTag, well, ok)
@@ -989,32 +1255,40 @@ End Sub
 
 Public Sub CreateFilesFromTemplate()
     Const T As String = "Create files from template"
-    Dim w As Variant, tpl As String, f As String, n As Long
+    Dim w As Variant, tplW As String, tplG As String, tpl As String, f As String, n As Long, wt As String
     If Not StartMacro(T) Then Exit Sub
     On Error GoTo fail
-    tpl = Ctl(6)
-    If Not FileExists(tpl) Then
-        LogLine "", "COPY", tpl, "", "Template not found"
-    Else
-        For Each w In RunWells()
-            f = WellFile(CStr(w))
-            If Len(f) = 0 Then
-                LogLine CStr(w), "COPY", "", "", "No PROSPER file name on Wells sheet"
-            ElseIf Not FileExists(f) Then
-                On Error Resume Next
-                FileCopy tpl, f
-                If Err.Number <> 0 Then
-                    LogLine CStr(w), "COPY", f, "", "Copy failed: " & Err.Description
-                    Err.Clear
-                Else
-                    LogLine CStr(w), "COPY", f, "", "OK"
-                    n = n + 1
-                End If
-                On Error GoTo fail
-            End If
-        Next w
-        LogLine "", "COPY", tpl, n, "OK"
+    tplW = Ctl(6)
+    tplG = Ctl(25)
+    If Len(tplW) > 0 And UCase$(tplW) = UCase$(tplG) Then
+        LogLine "", "COPY", tplG, "", "Water and gas templates are the same file - gas wells skipped"
+        tplG = ""
     End If
+    For Each w In RunWells()
+        f = WellFile(CStr(w))
+        wt = WellType(CStr(w))
+        If wt = "GAS" Then tpl = tplG Else tpl = tplW
+        If Len(f) = 0 Then
+            LogLine CStr(w), "COPY", "", "", "No PROSPER file name on Wells sheet"
+        ElseIf FileExists(f) Then
+            ' file already there: never overwritten
+        ElseIf Len(tpl) = 0 Then
+            LogLine CStr(w), "COPY", f, "", "WARN: no " & LCase$(wt) & " injector template on Control - file not created"
+        ElseIf Not FileExists(tpl) Then
+            LogLine CStr(w), "COPY", tpl, "", "Template not found - file not created"
+        Else
+            On Error Resume Next
+            FileCopy tpl, f
+            If Err.Number <> 0 Then
+                LogLine CStr(w), "COPY", f, "", "Copy failed: " & Err.Description
+                Err.Clear
+            Else
+                LogLine CStr(w), "COPY", f, tpl, "OK"
+                n = n + 1
+            End If
+            On Error GoTo fail
+        End If
+    Next w
 done:
     EndMacro T & " (" & n & " file(s) created)"
     Exit Sub
@@ -1029,28 +1303,35 @@ End Sub
 ' data from row 3. The source is read into memory and closed before Daily_Monitor
 ' is touched. Only the dates present in the file are overwritten (a blank rate /
 ' IWHP for an imported date clears that cell); other dates keep their values.
-' Dates outside the Daily_Monitor date range are counted and ignored.
+' V2 rules:
+'   * a number stored as text ("5892", " 476.6 ") is read as a number;
+'   * a date repeated in the file: a value beats a blank; between two different
+'     values the later row wins and the conflict is logged as a warning;
+'   * dates after the last Daily_Monitor date extend Daily_Monitor and Plot first
+'     (never past today); future dates and dates before the first date are counted
+'     and ignored.
 '------------------------------------------------------------------------------
 Public Sub ImportStatusData()
     Const T As String = "Import status data"
     Dim fn As Variant, src As Workbook, sws As Worksheet, dm As Worksheet
     Dim c As Long, lastC As Long, lastR As Long, r As Long, wname As String, blk As Long
     Dim d0 As Long, nDays As Long, lastDm As Long, idx As Long, dn As Long, dmLastC As Long
-    Dim hdrArr As Variant, srcArr As Variant, dstArr As Variant, d As Variant, rv As Variant, pv As Variant
-    Dim blocks As New Collection, item As Variant, clears As Collection, k As Variant
-    Dim nRows As Long, nOut As Long, nBlocks As Long, missing As String
+    Dim hdrArr As Variant, srcArr As Variant, dstArr As Variant, v As Variant, x As Double
+    Dim blocks As New Collection, item As Variant, seen() As Integer, k As Long
+    Dim nRows As Long, nOut As Long, nBefore As Long, nBlocks As Long, missing As String
+    Dim maxDn As Long, dLast As Long, nAdded As Long, nConf As Long, nText As Long, plL As Long, plC As Long
     fn = Application.GetOpenFilename("Excel files (*.xlsx;*.xlsm;*.xls),*.xlsx;*.xlsm;*.xls", , "Select RLIC status workbook")
     If VarType(fn) = vbBoolean Then Exit Sub
     If Not StartMacro(T) Then Exit Sub
     On Error GoTo fail
 
-    ' 1. Daily_Monitor layout (read before any other workbook is opened)
+    ' 1. Daily_Monitor / Plot layout (read before any other workbook is opened:
+    '    End(xlUp) is not reliable once another workbook has been opened and closed)
     Set dm = ThisWorkbook.Worksheets(SH_DM)
-    d0 = CLng(dm.Range("A5").Value)
-    lastDm = dm.Cells(dm.Rows.Count, 1).End(xlUp).Row
-    nDays = lastDm - 4
-    dmLastC = dm.Cells(4, dm.Columns.Count).End(xlToLeft).Column
+    Layout lastDm, dmLastC, plL, plC
     hdrArr = dm.Range(dm.Cells(3, 1), dm.Cells(4, dmLastC)).Value
+    d0 = CLng(Int(CDbl(dm.Range("A5").Value)))
+    dLast = CLng(Int(CDbl(dm.Cells(lastDm, 1).Value)))
 
     ' 2. Read every Well block of the source into memory, then close it
     Set src = Workbooks.Open(CStr(fn), ReadOnly:=True)
@@ -1068,7 +1349,22 @@ Public Sub ImportStatusData()
     src.Close SaveChanges:=False
     Set src = Nothing
 
-    ' 3. Merge each block into Daily_Monitor
+    ' 3. Extend Daily_Monitor / Plot when the file holds newer dates (future dates never extend it)
+    For Each item In blocks
+        srcArr = item(1)
+        For r = 1 To UBound(srcArr, 1)
+            dn = DateNum(srcArr(r, 2))
+            If dn > maxDn And dn <= TodayNum() Then maxDn = dn
+        Next r
+    Next item
+    If maxDn > dLast Then
+        nAdded = ExtendDays(maxDn, lastDm, dmLastC, plL, plC)
+        LogLine "", "EXTEND", SH_DM, nAdded, "OK"
+        lastDm = lastDm + nAdded
+    End If
+    nDays = lastDm - 4
+
+    ' 4. Merge each block into Daily_Monitor
     For Each item In blocks
         srcArr = item(1)
         wname = ""
@@ -1084,37 +1380,39 @@ Public Sub ImportStatusData()
                 missing = missing & " " & wname
             Else
                 nBlocks = nBlocks + 1
-                Set clears = New Collection
+                ReDim seen(1 To nDays, 1 To 2)        ' 0 = not in file, 1 = blank in file, 2 = value in file
                 dstArr = dm.Range(dm.Cells(5, blk), dm.Cells(lastDm, blk + 1)).Value
                 For r = 1 To UBound(srcArr, 1)
                     If SafeStr(srcArr(r, 1)) = "" Or UCase$(SafeStr(srcArr(r, 1))) = UCase$(wname) Then
-                        d = srcArr(r, 2)
-                        dn = -1
-                        If IsError(d) Or IsEmpty(d) Then
-                            dn = -1
-                        ElseIf IsDate(d) Then
-                            dn = CLng(Int(CDbl(CDate(d))))
-                        ElseIf IsNum(d) Then
-                            dn = CLng(Int(CDbl(d)))
-                        End If
+                        dn = DateNum(srcArr(r, 2))
                         If dn > 0 Then
                             idx = dn - d0 + 1
                             If idx >= 1 And idx <= nDays Then
-                                rv = srcArr(r, 3)
-                                pv = srcArr(r, 4)
-                                If IsNum(rv) Then
-                                    dstArr(idx, 1) = rv
-                                Else
-                                    dstArr(idx, 1) = Empty
-                                    clears.Add Array(idx, 0)
-                                End If
-                                If IsNum(pv) Then
-                                    dstArr(idx, 2) = pv
-                                Else
-                                    dstArr(idx, 2) = Empty
-                                    clears.Add Array(idx, 1)
-                                End If
+                                For k = 1 To 2                ' 1 = Rate, 2 = IWHP
+                                    v = srcArr(r, 2 + k)
+                                    If ImportNum(v, x) Then
+                                        If seen(idx, k) = 2 Then
+                                            If dstArr(idx, k) <> x Then
+                                                nConf = nConf + 1
+                                                If nConf <= 50 Then
+                                                    LogLine wname, "IMPORT", Format$(CDate(dn), "dd-mmm-yyyy") & IIf(k = 1, " Rate", " IWHP"), x, _
+                                                            "WARN: date repeated with a different value - later row kept (earlier value " & dstArr(idx, k) & ")"
+                                                End If
+                                            End If
+                                        End If
+                                        dstArr(idx, k) = x
+                                        seen(idx, k) = 2
+                                    Else
+                                        If Len(SafeStr(v)) > 0 Or IsError(v) Then nText = nText + 1
+                                        If seen(idx, k) <> 2 Then
+                                            dstArr(idx, k) = Empty
+                                            seen(idx, k) = 1
+                                        End If
+                                    End If
+                                Next k
                                 nRows = nRows + 1
+                            ElseIf idx < 1 Then
+                                nBefore = nBefore + 1
                             Else
                                 nOut = nOut + 1
                             End If
@@ -1122,20 +1420,158 @@ Public Sub ImportStatusData()
                     End If
                 Next r
                 dm.Range(dm.Cells(5, blk), dm.Cells(lastDm, blk + 1)).Value = dstArr
-                For Each k In clears                ' blank source values: make sure the cell is empty
-                    dm.Cells(4 + k(0), blk + k(1)).ClearContents
-                Next k
+                For idx = 1 To nDays                    ' blank in the file and no value: make sure the cell is empty
+                    For k = 1 To 2
+                        If seen(idx, k) = 1 Then dm.Cells(4 + idx, blk + k - 1).ClearContents
+                    Next k
+                Next idx
                 LogLine wname, "IMPORT", CStr(item(0)), "", "OK"
             End If
         End If
     Next item
     If Len(missing) > 0 Then LogLine "", "IMPORT", "", "", "WARN: wells not in Daily_Monitor:" & missing
-    If nOut > 0 Then LogLine "", "IMPORT", "", nOut, "WARN: rows outside the Daily_Monitor date range were ignored"
+    If nBefore > 0 Then LogLine "", "IMPORT", "", nBefore, "WARN: rows dated before the first Daily_Monitor date were ignored"
+    If nOut > 0 Then LogLine "", "IMPORT", "", nOut, "WARN: rows dated after today / outside the Daily_Monitor date range were ignored"
+    If nConf > 0 Then LogLine "", "IMPORT", "", nConf, "WARN: repeated dates with conflicting values (later row kept)"
+    If nText > 0 Then LogLine "", "IMPORT", "", nText, "WARN: Rate / IWHP cells with unreadable text or errors were treated as blank"
 done:
     On Error Resume Next
     If Not src Is Nothing Then src.Close SaveChanges:=False
     On Error GoTo 0
-    EndMacro T & " (" & nBlocks & " well block(s), " & nRows & " daily rows)"
+    EndMacro T & " (" & nBlocks & " well block(s), " & nRows & " daily rows, " & nAdded & " day(s) added)"
+    Exit Sub
+fail:
+    RuntimeFail T
+    Resume done
+End Sub
+
+' Day number of a status-file date (real date, date serial or date text); -1 if none.
+Private Function DateNum(ByVal d As Variant) As Long
+    DateNum = -1
+    If IsError(d) Or IsEmpty(d) Or IsNull(d) Then Exit Function
+    If VarType(d) = vbBoolean Then Exit Function
+    If VarType(d) = vbDate Then
+        DateNum = CLng(Int(CDbl(d)))
+    ElseIf IsNum(d) Then
+        If d > 0 Then DateNum = CLng(Int(CDbl(d)))
+    ElseIf IsDate(d) Then
+        DateNum = CLng(Int(CDbl(CDate(d))))
+    End If
+End Function
+
+' Rate / IWHP cell -> number. Accepts numbers and plain numbers stored as text
+' ("5892", " 476.6 ", "-1.5E3"); not booleans, errors or text such as "5,892" / "n/a".
+Private Function ImportNum(ByVal v As Variant, ByRef x As Double) As Boolean
+    Dim s As String
+    If IsError(v) Or IsEmpty(v) Or IsNull(v) Then Exit Function
+    If VarType(v) = vbBoolean Then Exit Function
+    If VarType(v) = vbString Then
+        s = Trim$(Replace(CStr(v), Chr$(160), " "))
+        If StrictNumText(s) Then
+            x = Val(s)
+            ImportNum = True
+        End If
+    ElseIf IsNumeric(v) Then
+        x = CDbl(v)
+        ImportNum = True
+    End If
+End Function
+
+' [+-]digits[.digits][(e|E)[+-]digits], "." as decimal separator.
+Private Function StrictNumText(ByVal s As String) As Boolean
+    Dim i As Long, ch As String, nd As Long, ne As Long, seenDot As Boolean, seenE As Boolean
+    s = Trim$(s)
+    If Len(s) = 0 Then Exit Function
+    i = 1
+    If Left$(s, 1) = "+" Or Left$(s, 1) = "-" Then i = 2
+    Do While i <= Len(s)
+        ch = Mid$(s, i, 1)
+        If ch >= "0" And ch <= "9" Then
+            If seenE Then ne = ne + 1 Else nd = nd + 1
+        ElseIf ch = "." And Not seenDot And Not seenE Then
+            seenDot = True
+        ElseIf (ch = "e" Or ch = "E") And Not seenE And nd > 0 Then
+            seenE = True
+            If i < Len(s) Then
+                If Mid$(s, i + 1, 1) = "+" Or Mid$(s, i + 1, 1) = "-" Then i = i + 1
+            End If
+        Else
+            Exit Function
+        End If
+        i = i + 1
+    Loop
+    StrictNumText = (nd > 0 And (Not seenE Or ne > 0))
+End Function
+
+' Last data row and last column of Daily_Monitor and Plot.
+Private Sub Layout(ByRef dmL As Long, ByRef dmC As Long, ByRef plL As Long, ByRef plC As Long)
+    Dim dm As Worksheet, pl As Worksheet
+    Set dm = ThisWorkbook.Worksheets(SH_DM)
+    Set pl = ThisWorkbook.Worksheets(SH_PLOT)
+    dmL = dm.Cells(dm.Rows.Count, 1).End(xlUp).Row
+    dmC = dm.Cells(4, dm.Columns.Count).End(xlToLeft).Column
+    plL = pl.Cells(pl.Rows.Count, 1).End(xlUp).Row
+    plC = pl.Cells(4, pl.Columns.Count).End(xlToLeft).Column
+End Sub
+
+' Adds the days after the last Daily_Monitor date up to day number toDn, in
+' Daily_Monitor and Plot (L / lastC / plL / plC from Layout). The rows are inserted
+' inside the existing ranges, so the formulas and charts that use the whole range
+' (Calibration, Plot, charts) grow with it; the new rows get the formulas of the row
+' above and an empty Rate / IWHP. Returns the number of days added.
+Private Function ExtendDays(ByVal toDn As Long, ByVal L As Long, ByVal lastC As Long, _
+                            ByVal plL As Long, ByVal plC As Long) As Long
+    Dim dm As Worksheet, pl As Worksheet, n As Long, dLast As Long
+    Dim c As Long, k As Long, keep As Variant, isIn() As Boolean, dates() As Variant
+    Set dm = ThisWorkbook.Worksheets(SH_DM)
+    If L < 6 Or plL < 6 Then Exit Function
+    dLast = CLng(Int(CDbl(dm.Cells(L, 1).Value)))
+    n = toDn - dLast
+    If n <= 0 Then Exit Function
+    ReDim isIn(1 To lastC)                     ' input columns: Date and every Rate / IWHP
+    isIn(1) = True
+    For c = 2 To lastC
+        Select Case SafeStr(dm.Cells(4, c).Value)
+            Case "Rate", "IWHP"
+                isIn(c) = True
+        End Select
+    Next c
+    keep = dm.Range(dm.Cells(L, 1), dm.Cells(L, lastC)).Value
+    dm.Rows(L & ":" & (L + n - 1)).Insert
+    dm.Range(dm.Cells(L - 1, 1), dm.Cells(L + n, lastC)).FillDown
+    For c = 2 To lastC
+        If isIn(c) Then
+            dm.Range(dm.Cells(L + 1, c), dm.Cells(L + n, c)).ClearContents
+            If IsEmpty(keep(1, c)) Then
+                dm.Cells(L, c).ClearContents
+            Else
+                dm.Cells(L, c).Value = keep(1, c)
+            End If
+        End If
+    Next c
+    ReDim dates(1 To n + 1, 1 To 1)
+    For k = 0 To n
+        dates(k + 1, 1) = CDate(dLast + k)
+    Next k
+    dm.Range(dm.Cells(L, 1), dm.Cells(L + n, 1)).Value = dates
+
+    Set pl = ThisWorkbook.Worksheets(SH_PLOT)
+    pl.Rows(plL & ":" & (plL + n - 1)).Insert
+    pl.Range(pl.Cells(plL - 1, 1), pl.Cells(plL + n, plC)).FillDown
+    ExtendDays = n
+End Function
+
+' Adds empty days to Daily_Monitor / Plot up to today.
+Public Sub ExtendDateRange()
+    Const T As String = "Extend date range to today"
+    Dim n As Long, dmL As Long, dmC As Long, plL As Long, plC As Long
+    If Not StartMacro(T) Then Exit Sub
+    On Error GoTo fail
+    Layout dmL, dmC, plL, plC
+    n = ExtendDays(TodayNum(), dmL, dmC, plL, plC)
+    LogLine "", "EXTEND", SH_DM, n, "OK"
+done:
+    EndMacro T & " (" & n & " day(s) added)"
     Exit Sub
 fail:
     RuntimeFail T
@@ -1162,11 +1598,11 @@ Public Sub InstallButtons()
     Set ws = ThisWorkbook.Worksheets(SH_CTRL)
     ws.Buttons.Delete
     macroNames = Array("CreateFilesFromTemplate", "PushInputs", "PullInputs", "RunAtTestIWHP", _
-                       "CalibratePI", "PushCalibrateAll", "WHPSensitivity", "ImportStatusData")
-    caps = Array("1. Create files from template", "2. Push inputs  (Excel -> PROSPER)", _
+                       "CalibratePI", "PushCalibrateAll", "WHPSensitivity", "ImportStatusData", "ExtendDateRange")
+    caps = Array("1. Create files from template", "2. Push inputs  (APPROVED wells)", _
                  "3. Pull inputs  (PROSPER -> Readback)", "4. Run at test IWHP", _
-                 "5. Calibrate PI to test rate", "Push + calibrate (all Run = Y)", _
-                 "WHP sensitivity (selected well)", "Import status data")
+                 "5. Calibrate PI to test rate", "Push + calibrate (APPROVED, Run = Y)", _
+                 "WHP sensitivity (selected well)", "Import status data", "Extend date range to today")
     L = ws.Range("F4").Left
     T = ws.Range("F4").Top
     For i = LBound(macroNames) To UBound(macroNames)
@@ -1174,5 +1610,5 @@ Public Sub InstallButtons()
         b.OnAction = macroNames(i)
         b.Caption = caps(i)
     Next i
-    MsgBox "Buttons installed on the Control sheet.", vbInformation
+    MsgBox "Buttons installed on the Control sheet (RLIC PROSPER link V2).", vbInformation
 End Sub
