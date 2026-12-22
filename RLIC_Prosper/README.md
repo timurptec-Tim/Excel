@@ -24,6 +24,20 @@ V3 is the corrected standalone baseline, built before any HTML integration. V2 f
 7. Replace the yellow placeholders on **Wells** with real data, then set **APPROVED = Y** for that well.
 8. Start PROSPER, then run the buttons in this order: Push inputs, Run at test IWHP, Calibrate PI. Or use **Push + calibrate** to do it in one pass.
 
+## Workbook design
+Every sheet uses the same look. It is built by `tools/build_workbook.py` and changes no cell, row or key that the macros read.
+- **Title band:** each sheet opens with a navy band and a one-line note. Tabs are coloured by role: blue = inputs (Control, Wells, Prosper_Map), teal = data and model (Daily_Monitor, Calibration), violet = analysis (Sensitivity, Plot), slate = macro outputs (Prosper_Results, Prosper_Readback, Log).
+- **Tables:** light headers with a navy rule, hairline rows, banded rows on the long sheets and no gridlines. Field-key rows are small grey monospace text.
+- **Colour meaning is unchanged:**
+  - blue text in a light field = input;
+  - yellow = ASSUMED value;
+  - dark text = formula;
+  - green = link from another sheet.
+- **Status chips:** green = OK, amber = outlier, warning or outdated, orange = check, red = error, stopped or rejected, grey = not active. They are drawn by conditional formatting on Day status, Pressure, QC, PI_STATE, the Prosper_Results status and model check, the sensitivity run status, the last macro status, the Log and the APPROVED flags. The cell text always names the status.
+- **Control:** the settings are grouped (files, commands, safety, calibration, QC, run, day rules), with a status box for the last macro. `InstallButtons` draws rounded action buttons from F4, colour-coded by group: navy = workflow steps 1–5, teal = one-pass, violet = analysis, slate = data. It also removes the grey buttons of earlier versions.
+- **README sheet:** a cover page with a colour legend and links to every sheet.
+- **Charts:** a light frame, horizontal gridlines only, the legend underneath, and series colours from a colour-blind-checked palette.
+
 ## Protection rules
 - **Wells!APPROVED** is N by default. Only APPROVED wells are pushed to PROSPER or saved. A well with APPROVED = N runs on the inputs already in its `.Out` file, and its status ends with `[inputs as found in the .Out file (Wells!APPROVED = N)]`.
 - **Control!C10** (save) is N by default. With C10 = Y, a `.Out` file is saved only when all of these hold:

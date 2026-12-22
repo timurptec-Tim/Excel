@@ -23,7 +23,7 @@ dm0 = rows("Daily_Monitor", "A5:N1100")            # A date, B/C XX-1 rate/IWHP,
 c0 = cal()
 
 # ============================================================ BUG-05 README column
-txt = " ".join(str(r[0]) for r in rows("README", "A1:A80"))
+txt = " ".join(str(v) for r in rows("README", "A1:C120") for v in r)
 check("BUG-05 README: OpenServer strings go in column G", "paste it in column G" in txt and "column F" in txt and "Do not type in column F" in txt)
 
 # ============================================================ BUG-04 protected defaults

@@ -1800,22 +1800,56 @@ End Function
 
 '------------------------------------------------------------------------------
 Public Sub InstallButtons()
-    Dim ws As Worksheet, b As Object, i As Long, L As Double, T As Double
-    Dim macroNames As Variant, caps As Variant
+    ' Rounded, colour-coded action buttons on the Control sheet (from cell F4).
+    ' Navy = the step-by-step workflow, teal = one-pass, violet = analysis, slate = data.
+    Dim ws As Worksheet, shp As Object, i As Long, n As Long, L As Double, T As Double
+    Dim macroNames As Variant, caps As Variant, colors As Variant, old() As String
     Set ws = ThisWorkbook.Worksheets(SH_CTRL)
-    ws.Buttons.Delete
+    On Error Resume Next
+    ws.Buttons.Delete                                   ' grey Forms buttons of earlier versions
+    ReDim old(0 To 0)
+    For Each shp In ws.Shapes
+        If Left$(shp.Name, 5) = "RLIC_" Then
+            n = n + 1
+            ReDim Preserve old(0 To n)
+            old(n) = shp.Name
+        End If
+    Next shp
+    For i = 1 To n
+        ws.Shapes(old(i)).Delete
+    Next i
+    On Error GoTo 0
     macroNames = Array("CreateFilesFromTemplate", "PushInputs", "PullInputs", "RunAtTestIWHP", _
                        "CalibratePI", "PushCalibrateAll", "WHPSensitivity", "ImportStatusData", "ExtendDateRange")
-    caps = Array("1. Create files from template", "2. Push inputs  (APPROVED wells)", _
-                 "3. Pull inputs  (PROSPER -> Readback)", "4. Run at test IWHP", _
-                 "5. Calibrate PI to test rate", "Push + calibrate (APPROVED, Run = Y)", _
-                 "WHP sensitivity (selected well)", "Import status data", "Extend date range to today")
+    caps = Array("1   Create files from template", "2   Push inputs  (APPROVED wells)", _
+                 "3   Pull inputs  (PROSPER -> Readback)", "4   Run at test IWHP", _
+                 "5   Calibrate PI to test rate", "Push + calibrate  (APPROVED, Run = Y)", _
+                 "WHP sensitivity  (selected well)", "Import status data", "Extend date range to today")
+    colors = Array(RGB(23, 55, 94), RGB(23, 55, 94), RGB(23, 55, 94), RGB(23, 55, 94), RGB(23, 55, 94), _
+                   RGB(15, 118, 110), RGB(124, 58, 237), RGB(71, 85, 105), RGB(71, 85, 105))
     L = ws.Range("F4").Left
     T = ws.Range("F4").Top
     For i = LBound(macroNames) To UBound(macroNames)
-        Set b = ws.Buttons.Add(L, T + i * 30, 240, 24)
-        b.OnAction = macroNames(i)
-        b.Caption = caps(i)
+        Set shp = ws.Shapes.AddShape(5, L, T + i * 34 + IIf(i >= 5, 10, 0), 270, 28)   ' 5 = rounded rectangle
+        shp.Name = "RLIC_" & macroNames(i)
+        shp.OnAction = macroNames(i)
+        shp.Placement = 3                               ' free floating: not resized with cells
+        shp.Fill.ForeColor.RGB = colors(i)
+        shp.Line.Visible = 0
+        On Error Resume Next
+        shp.Shadow.Visible = 0
+        shp.Adjustments.Item(1) = 0.25
+        On Error GoTo 0
+        With shp.TextFrame
+            .Characters.Text = caps(i)
+            .Characters.Font.Name = "Arial"
+            .Characters.Font.Size = 10
+            .Characters.Font.Bold = True
+            .Characters.Font.Color = RGB(255, 255, 255)
+            .HorizontalAlignment = -4131                ' left
+            .VerticalAlignment = -4108                  ' centre
+            .MarginLeft = 12
+        End With
     Next i
-    MsgBox "Buttons installed on the Control sheet (RLIC PROSPER link V2).", vbInformation
+    MsgBox "Buttons installed on the Control sheet (RLIC PROSPER link V3).", vbInformation
 End Sub
