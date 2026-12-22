@@ -48,6 +48,7 @@ Private Sub Defaults()
     SetKV "PROSPER.SIN.EQP.Devn.Data[1].Tvd", "4100"
     SetKV "PROSPER.SIN.EQP.Down.Data[1].TID", "3.958"
     SetKV "PROSPER.ANL.SYS.Pres", "500"
+    SetKV "PROSPER.OUT.SYS.Results[0].Sol.Text", "No Solution"
 End Sub
 Public Function SetValue(ByVal tag As Variant, ByVal v As Variant) As Long
     If InStr(1, CStr(tag), "BADTAG") > 0 Then
@@ -86,6 +87,11 @@ Public Function DoCommand(ByVal cmd As Variant) As Long
         DoCommand = 0
     ElseIf InStr(1, c, "PROSPER.SAVEFILE(") = 1 Then
         TS_Save Mid(c, 19, Len(c) - 20), Serialize()
+        Dim fh As Integer                       ' touch the real file, as PROSPER would
+        fh = FreeFile
+        Open Mid(c, 19, Len(c) - 20) For Output As #fh
+        Print #fh, "mock saved"
+        Close #fh
         DoCommand = 0
     ElseIf c = "PROSPER.ANL.SYS.CALC" Then
         If Len(FailCalcFor) > 0 And InStr(1, curFile, FailCalcFor) > 0 Then

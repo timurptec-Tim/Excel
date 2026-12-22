@@ -25,9 +25,20 @@ def col_letter(n):
     return s
 
 
-def res(): return keyed("Prosper_Results", 4, 5, 19, 15)
+def res(): return keyed("Prosper_Results", 4, 5, 19, 17)
 def cal(): return keyed("Calibration", 5, 6, 20, 31)
 def wel(): return keyed("Wells", 5, 6, 20, 31)
+
+
+def dmcol(well, header):
+    """Column letter of a Daily_Monitor field (row 4 header) in a well block."""
+    h3 = rows("Daily_Monitor", "A3:FZ3")[0]
+    h4 = rows("Daily_Monitor", "A4:FZ4")[0]
+    start = h3.index(well)
+    for c in range(start, len(h4)):
+        if h4[c] == header:
+            return col_letter(c + 1)
+    raise KeyError((well, header))
 
 
 def wcell(well, key):

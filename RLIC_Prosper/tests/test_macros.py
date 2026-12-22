@@ -19,7 +19,7 @@ def dmrow(d): return 5 + (d - D0).days
 def backups(): return sorted(glob.glob(os.path.join(BACKUP, "*")))
 def st(w): return str(res()[w]["STATUS"])
 call("TestSupport", "TS_Set", False, "", "")
-dm0 = rows("Daily_Monitor", "A5:L1100")
+dm0 = rows("Daily_Monitor", "A5:N1100")            # A date, B/C XX-1 rate/IWHP, M/N XX-2 rate/IWHP
 c0 = cal()
 
 # ============================================================ BUG-05 README column
@@ -99,13 +99,22 @@ exp = [mock_rate(r["XX-1"]["PR_PI"], 1900, w_, 4000, K) for w_ in (300, 400, 500
 check("sens: PROSPER rates written", all(abs(sens[i][3] - exp[i]) < 1e-3 * exp[i] for i in range(5)), (sens, exp))
 check("sens: rate diff column numeric", all(isinstance(sens[i][5], float) for i in range(5)), sens)
 check("BUG-17 sens: run well + IWHP used recorded", cell("Sensitivity", "H39") == "XX-1" and [s[6] for s in sens] == [300, 400, 500, 600, 700], (cell("Sensitivity", "H39"), [s[6] for s in sens]))
-check("BUG-17 sens: status says points match", str(cell("Sensitivity", "I39")).startswith("PROSPER points match"), cell("Sensitivity", "I39"))
+check("V2-08 sens: run status COMPLETE (5/5)", cell("Sensitivity", "I39") == "COMPLETE (5/5)", cell("Sensitivity", "I39"))
+wset("XX-1", "PRES", 2200); doc.calculateAll()
+check("V2-07 sens: model input changed (Pres) -> STALE, no rate diff", str(cell("Sensitivity", "I39")).startswith("STALE") and all(x[5] == "" for x in rows("Sensitivity", "D41:J45")), cell("Sensitivity", "I39"))
+wset("XX-1", "PRES", 1900); doc.calculateAll()
+check("V2-07 sens: input restored -> COMPLETE again", cell("Sensitivity", "I39") == "COMPLETE (5/5)", cell("Sensitivity", "I39"))
 setc("Control", "C18", "XX-2"); doc.calculateAll()
 sens2 = rows("Sensitivity", "D41:J45")
 check("BUG-17 sens: other well selected -> STALE and no rate diff", str(cell("Sensitivity", "I39")).startswith("STALE") and all(s[5] == "" for s in sens2), (cell("Sensitivity", "I39"), [s[5] for s in sens2]))
 setc("Control", "C18", "XX-1"); setc("Sensitivity", "J2", 350); doc.calculateAll()
 check("BUG-17 sens: IWHP case edited -> STALE", str(cell("Sensitivity", "I39")).startswith("STALE"), cell("Sensitivity", "I39"))
 setc("Sensitivity", "J2", 300); doc.calculateAll()
+setc("Sensitivity", "L2", "x")
+run("WHPSensitivity")
+check("V2-08 sens: one IWHP case not calculated -> PARTIAL (4/5)", str(cell("Sensitivity", "I39")).startswith("PARTIAL (4/5)"), cell("Sensitivity", "I39"))
+setc("Sensitivity", "L2", 500)
+run("WHPSensitivity")
 
 call("TestSupport", "TS_Set", True, "", "")
 run("RunAtTestIWHP")
@@ -123,7 +132,8 @@ r_before = res()["XX-1"]["PR_PI"]; s_before = saved("XX-1")
 run("CalibratePI")
 r, c = res(), cal()
 check("nonconv: status NOT converged", st("XX-1").startswith("NOT converged"), st("XX-1"))
-check("BUG-06 nonconv: message says PROSPER memory reset, file not saved", "PROSPER memory reset to the pre-calibration PI" in st("XX-1") and "file not saved" in st("XX-1"), st("XX-1"))
+check("BUG-06 / V2-04 nonconv: memory reset read back, file PI reported", "PROSPER memory reset to the pre-calibration PI" in st("XX-1") and "(read back OK)" in st("XX-1")
+      and "The .Out file was not saved and still holds PI" in st("XX-1"), st("XX-1"))
 check("nonconv: PR_PI restored", abs(r["XX-1"]["PR_PI"] - r_before) < 1e-9, (r["XX-1"]["PR_PI"], r_before))
 check("nonconv: file not re-saved", saved("XX-1") == s_before)
 check("nonconv: earlier calibration stays CURRENT", c["XX-1"]["PI_STATE"] == "CURRENT", c["XX-1"]["PI_STATE"])
@@ -167,13 +177,24 @@ setc("Prosper_Map", f"G{mp}", ptag0); wset("XX-1", "APPROVED", "Y")
 # ---- BUG-07: converged but BHP result unreadable
 mb = map_row("RESULT", "BHP"); btag0 = cell("Prosper_Map", f"G{mb}")
 setc("Prosper_Map", f"G{mb}", "PROSPER.OUT.NOBHP")
-s_before = saved("XX-1")
+s_before = saved("XX-1"); rec0 = {k: res()["XX-1"][k] for k in ("CAL_TIME", "CAL_PI", "CAL_SIG", "CAL_MODEL")}
 run("CalibratePI")
-check("BUG-07 calibration with missing BHP: RESULTS INCOMPLETE + NOT SAVED", st("XX-1").startswith("Calibrated") and "RESULTS INCOMPLETE" in st("XX-1") and "NOT SAVED" in st("XX-1"), st("XX-1"))
+check("BUG-07 / V2-01 converged with missing BHP: NOT accepted", st("XX-1").startswith("PI converged at") and "NOT accepted" in st("XX-1"), st("XX-1"))
+check("V2-01 calibration record unchanged (CAL_TIME / PI / signature / model)", all(res()["XX-1"][k] == rec0[k] for k in rec0), (rec0, {k: res()["XX-1"][k] for k in rec0}))
 check("BUG-07 file not saved", saved("XX-1") == s_before)
 run("RunAtTestIWHP")
 check("BUG-07 run with missing BHP: reported, no RESULT_TIME", st("XX-1").startswith("Calculation done but required results could not be read") and res()["XX-1"]["RESULT_TIME"] == "", st("XX-1"))
+check("V2-05 Prosper_Map tag changed -> CAL_CHECK INVALID, PI_STATE OUTDATED", str(res()["XX-1"]["CAL_CHECK"]).startswith("INVALID: Prosper_Map") and cal()["XX-1"]["PI_STATE"] == "OUTDATED", (res()["XX-1"]["CAL_CHECK"], cal()["XX-1"]["PI_STATE"]))
+# ---- V2-03: a result that is text ("No Solution") is not a result
+setc("Prosper_Map", f"G{mb}", "PROSPER.OUT.SYS.Results[0].Sol.Text")
+run("RunAtTestIWHP")
+check("V2-03 text result: calculation not reported OK, BHP blank", st("XX-1").startswith("Calculation done but required results could not be read") and res()["XX-1"]["PR_BHP"] == ""
+      and any("not a number" in str(x[5]) for x in logrows()[-40:]), (st("XX-1"), res()["XX-1"]["PR_BHP"]))
+run("CalibratePI")
+check("V2-03 text result: calibration NOT accepted", "NOT accepted" in st("XX-1") and res()["XX-1"]["CAL_TIME"] == rec0["CAL_TIME"], st("XX-1"))
 setc("Prosper_Map", f"G{mb}", btag0)
+run("PullInputs")
+check("V2-05 tag restored -> CAL_CHECK OK, PI_STATE CURRENT again", res()["XX-1"]["CAL_CHECK"] == "OK" and cal()["XX-1"]["PI_STATE"] == "CURRENT", (res()["XX-1"]["CAL_CHECK"], cal()["XX-1"]["PI_STATE"]))
 
 # ---- BUG-09: temperature cannot be set -> sensitivity stopped
 mw = map_row("RUN", "WHT"); wtag0 = cell("Prosper_Map", f"G{mw}")
@@ -181,9 +202,36 @@ setc("Prosper_Map", f"G{mw}", "PROSPER.BADTAG.Temp")
 n_log = len(logrows())
 run("WHPSensitivity")
 sens = rows("Sensitivity", "G41:H45")
-check("BUG-09 sensitivity stops when temperature is not set", all(x[0] == "" and x[1] == "" for x in sens) and rows("Sensitivity", "H39:H39")[0][0] == ""
-      and any("sensitivity stopped" in str(x[5]) for x in logrows()[n_log:]), sens)
+check("BUG-09 / V2-08 sensitivity stops when temperature is not set: FAILED (0/5)", all(x[0] == "" and x[1] == "" for x in sens) and str(cell("Sensitivity", "I39")).startswith("FAILED (0/5)")
+      and any("sensitivity stopped" in str(x[5]) for x in logrows()[n_log:]), (sens, cell("Sensitivity", "I39")))
 setc("Prosper_Map", f"G{mw}", wtag0)
+
+# ---- V2-02: calibration on .Out inputs (APPROVED = N) is tied to SRC=FILE
+wset("XX-1", "APPROVED", "N")
+run("CalibratePI")
+r, c = res(), cal()
+check("V2-02 unapproved calibration recorded with SRC=FILE, CURRENT while unapproved", str(r["XX-1"]["CAL_SIG"]).endswith("|SRC=FILE") and c["XX-1"]["PI_STATE"] == "CURRENT", (r["XX-1"]["CAL_SIG"][-12:], c["XX-1"]["PI_STATE"], st("XX-1")))
+wset("XX-1", "APPROVED", "Y"); doc.calculateAll()
+check("V2-02 approving the well -> that PI is OUTDATED (not pushed)", cal()["XX-1"]["PI_STATE"] == "OUTDATED" and abs(cal()["XX-1"]["PI_PUSH"] - cal()["XX-1"]["II_CAL"]) < 1e-9, cal()["XX-1"]["PI_STATE"])
+setc("Control", "C21", "N"); doc.calculateAll()
+check("V2-02 Control!C21 = N also counts as .Out inputs (SRC=FILE)", cal()["XX-1"]["CAL_SIG_NOW"].endswith("|SRC=FILE"), cal()["XX-1"]["CAL_SIG_NOW"][-10:])
+setc("Control", "C21", "Y")
+run("CalibratePI")
+check("V2-02 recalibrated with Excel inputs: SRC=EXCEL, CURRENT", str(res()["XX-1"]["CAL_SIG"]).endswith("|SRC=EXCEL") and cal()["XX-1"]["PI_STATE"] == "CURRENT", (res()["XX-1"]["CAL_SIG"][-12:], cal()["XX-1"]["PI_STATE"]))
+# ---- V2-05: model identity
+wset("XX-1", "PROSPER_FILE", "XX-1_Revised.Out"); doc.calculateAll()
+check("V2-05 other .Out file named on Wells -> OUTDATED", cal()["XX-1"]["PI_STATE"] == "OUTDATED", cal()["XX-1"]["PI_STATE"])
+wset("XX-1", "PROSPER_FILE", "XX-1.Out"); doc.calculateAll()
+check("V2-05 file name restored -> CURRENT", cal()["XX-1"]["PI_STATE"] == "CURRENT", cal()["XX-1"]["PI_STATE"])
+fx = os.path.join(FILES, "XX-1.Out"); stt = os.stat(fx); os.utime(fx, (stt.st_atime + 120, stt.st_mtime + 120))
+run("PullInputs")
+check("V2-05 .Out changed outside the macros -> INVALID, OUTDATED", str(res()["XX-1"]["CAL_CHECK"]).startswith("INVALID: .Out file changed outside") and cal()["XX-1"]["PI_STATE"] == "OUTDATED", (res()["XX-1"]["CAL_CHECK"], cal()["XX-1"]["PI_STATE"]))
+run("CalibratePI")
+check("V2-05 recalibration on the changed file -> CURRENT, CAL_CHECK OK", cal()["XX-1"]["PI_STATE"] == "CURRENT" and res()["XX-1"]["CAL_CHECK"] == "OK", (res()["XX-1"]["CAL_CHECK"], cal()["XX-1"]["PI_STATE"]))
+run("PushInputs")
+check("V2-05 own save keeps the calibration valid (time stamp refreshed)", "saved (backup" in st("XX-1") and res()["XX-1"]["CAL_CHECK"] == "OK" and cal()["XX-1"]["PI_STATE"] == "CURRENT", (st("XX-1"), res()["XX-1"]["CAL_CHECK"]))
+run("PullInputs")
+check("V2-05 still CURRENT at the next macro start", res()["XX-1"]["CAL_CHECK"] == "OK" and cal()["XX-1"]["PI_STATE"] == "CURRENT", res()["XX-1"]["CAL_CHECK"])
 
 # ---- BUG-03: water / gas templates
 set_all("RUN", "Y", only=("XX-1", "XX-2", "XX-3", "XX-8B"))
@@ -218,7 +266,11 @@ day = D(2026, 10, 15)
 while day <= D(2026, 12, 20):                                                # BUG-12 newer than Daily_Monitor
     data.append((day, 7000, 500)); day += dt.timedelta(1)
 for d_, q_, p_ in data:
-    ws.append(["XX-1", d_, q_, p_, None])
+    ws.append(["XX-1", d_, q_, p_, 55 if (q_ == 7000 or (d_ == D(2026, 5, 7) and q_)) else None])
+ws2 = wb.create_sheet("TST")                                                 # V2-06: same well and date on another sheet
+ws2.append(["second sheet"]); ws2.append(["Well", "Date", "Rate", "IWHP", "Choke"])
+ws2.append(["XX-1", D(2026, 5, 7), None, None, None])                       # blank: must not erase the value from sheet 1
+ws2.append(["XX-1", D(2026, 5, 8), 5950, 478.0, 40])                        # different value: later (this sheet) wins + warned
 fimp = os.path.join(WORK, "import_v2.xlsx"); wb.save(fimp)
 call("TestSupport", "TS_Set", False, "", fimp)
 n_log = len(logrows())
@@ -226,22 +278,25 @@ run("ImportStatusData")
 lg = [str(x[5]) for x in logrows()[n_log:]]
 v = lambda d, a: rows("Daily_Monitor", f"B{dmrow(d)}:C{dmrow(d)}")[0][a]
 check("BUG-10 blank row then value: value kept", (v(dt.date(2026, 5, 7), 0), v(dt.date(2026, 5, 7), 1)) == (5892, 476.6), rows("Daily_Monitor", f"B{dmrow(dt.date(2026, 5, 7))}:C{dmrow(dt.date(2026, 5, 7))}"))
-check("BUG-11 numbers stored as text imported", (v(dt.date(2026, 5, 8), 0), v(dt.date(2026, 5, 8), 1)) == (5900, 477.5))
+check("V2-06 blank on another sheet does not erase the value", (v(dt.date(2026, 5, 7), 0), v(dt.date(2026, 5, 7), 1)) == (5892, 476.6))
+check("V2-06 conflict across sheets: later sheet kept (numbers-as-text row overridden)", (v(dt.date(2026, 5, 8), 0), v(dt.date(2026, 5, 8), 1)) == (5950, 478.0)
+      and sum("later row kept" in x for x in lg) >= 3, [x for x in lg if "later row kept" in x][:4])
+check("V2-09 choke imported", rows("Daily_Monitor", f"D{dmrow(dt.date(2026, 5, 7))}:D{dmrow(dt.date(2026, 5, 8))}") == ((55,), (40,)), rows("Daily_Monitor", f"D{dmrow(dt.date(2026, 5, 7))}:D{dmrow(dt.date(2026, 5, 8))}"))
 check("BUG-10 conflicting duplicate: later row kept + warned", (v(dt.date(2026, 5, 9), 0), v(dt.date(2026, 5, 9), 1)) == (6100, 481) and any("later row kept" in x for x in lg))
 check("BUG-10 value beats a later blank", (v(dt.date(2026, 5, 10), 0), v(dt.date(2026, 5, 10), 1)) == (6000, 480))
 check("BUG-11 unreadable text -> blank + warned", v(dt.date(2026, 5, 11), 0) == "" and v(dt.date(2026, 5, 11), 1) == 470 and any("unreadable text" in x for x in lg))
 check("import: before-first-date and future rows warned", any("before the first" in x for x in lg) and any("after today" in x for x in lg), lg)
 last = 5 + (dt.date(2026, 12, 20) - D0).days
-A = rows("Daily_Monitor", f"A{last - 1}:I{last + 1}")
+A = rows("Daily_Monitor", f"A{last - 1}:L{last + 1}")         # B rate, D choke, G QC, I model, K cum
 check("BUG-12 Daily_Monitor extended to 20-Dec-2026", A[1][0] == (dt.date(2026, 12, 20) - dt.date(1899, 12, 30)).days and A[2][0] == "", A[1][:2])
-check("BUG-12 new rows hold data + QC + model formulas", A[1][1] == 7000 and A[1][3] == "OK" and isinstance(A[1][5], float), A[1])
-check("BUG-12 cumulative continues across the old end", abs(A[1][7] - (A[0][7] + 7000)) < 1e-6, (A[0][7], A[1][7]))
-old_last = rows("Daily_Monitor", "A1100:L1100")[0]
-check("BUG-12 old last day kept its data", old_last[:3] == tuple(dm0[-1][:3]) and old_last[9:11] == tuple(dm0[-1][9:11]), (old_last[:3], dm0[-1][:3]))
+check("BUG-12 new rows hold data + day rule + QC + model formulas", A[1][1] == 7000 and A[1][3] == 55 and A[1][4] == "ACTIVE" and A[1][6] == "OK" and isinstance(A[1][8], float), A[1])
+check("BUG-12 cumulative continues across the old end", abs(A[1][10] - (A[0][10] + 7000)) < 1e-6, (A[0][10], A[1][10]))
+old_last = rows("Daily_Monitor", "A1100:N1100")[0]
+check("BUG-12 old last day kept its data", old_last[:3] == tuple(dm0[-1][:3]) and old_last[12:14] == tuple(dm0[-1][12:14]), (old_last[:3], dm0[-1][:3]))
 check("BUG-12 Calibration ranges grew", f"$B${last}" in formula("Calibration", "C6"), formula("Calibration", "C6"))
 P = rows("Plot", f"A{last}:H{last}")[0]
 check("BUG-12 Plot extended (date, actual rate)", P[0] == A[1][0] and P[1] == 7000, P)
-check("BUG-12 no formula errors in extended Daily_Monitor", errors_in("Daily_Monitor", f"A5:DZ{last}") == "", errors_in("Daily_Monitor", f"A5:DZ{last}")[:200])
+check("BUG-12 no formula errors in extended Daily_Monitor", errors_in("Daily_Monitor", f"A5:FZ{last}") == "", errors_in("Daily_Monitor", f"A5:FZ{last}")[:200])
 try:
     cd = S("Plot").getCharts().getByIndex(0).getEmbeddedObject()
     seq = cd.getFirstDiagram().getCoordinateSystems()[0].getChartTypes()[0].getDataSeries()[0].getDataSequences()[0].getValues()
@@ -257,44 +312,66 @@ call("TestSupport", "TS_Set", False, "", os.path.join(HERE_T, "partial_status.xl
 n_log = len(logrows())
 run("ImportStatusData")
 oct5, oct14 = dmrow(dt.date(2026, 10, 5)), dmrow(dt.date(2026, 10, 14))
-dm = rows("Daily_Monitor", "A5:L1100")
+dm = rows("Daily_Monitor", "A5:N1100")
 check("import partial: history before 05-Oct-2026 unchanged (except the May test rows)",
-      all(dm[i][1] == dm0[i][1] and dm[i][2] == dm0[i][2] and dm[i][9] == dm0[i][9] and dm[i][10] == dm0[i][10]
+      all(dm[i][1] == dm0[i][1] and dm[i][2] == dm0[i][2] and dm[i][12] == dm0[i][12] and dm[i][13] == dm0[i][13]
           for i in range(oct5 - 5) if not (dmrow(dt.date(2026, 5, 7)) - 5 <= i <= dmrow(dt.date(2026, 5, 11)) - 5)))
 check("import partial: XX-1 05..14-Oct = 1234 / 555.5", all(dm[i - 5][1] == 1234 and dm[i - 5][2] == 555.5 for i in range(oct5, oct14 + 1)), dm[-1][:4])
-check("import partial: XX-2 numeric dates + blank-name row imported", all(dm[i - 5][9] == 4321 for i in range(oct5, oct14 + 1)))
-check("import partial: blank IWHP clears cell", dm[oct5 + 5 - 5][10] == "", dm[oct5][9:12])
-check("import partial: QC recalculated (1234 -> RATE OUTLIER)", dm[oct14 - 5][3] == "RATE OUTLIER", dm[oct14 - 5][3])
-check("import partial: QC cell still a formula", formula("Daily_Monitor", "D1100").startswith("="))
+check("import partial: XX-2 numeric dates + blank-name row imported", all(dm[i - 5][12] == 4321 for i in range(oct5, oct14 + 1)))
+check("import partial: blank IWHP clears cell", dm[oct5 + 5 - 5][13] == "", dm[oct5][12:14])
+check("import partial: blank choke in the file -> day re-classified CHECK CHOKE (IWHP 555.5 > 250)", dm[oct14 - 5][3] == "" and dm[oct14 - 5][6] == "CHECK CHOKE", dm[oct14 - 5][:7])
+check("import partial: QC cell still a formula", formula("Daily_Monitor", "G1100").startswith("="))
 lg = logrows()[n_log:]
 check("import partial: unknown well + future date warned", any("ZZ-9" in str(x[5]) for x in lg) and any("after today" in str(x[5]) for x in lg))
 call("TestSupport", "TS_Set", False, "", os.path.join(HERE_T, "..", "data", "RLIC_status_3y.xlsx"))
 run("ImportStatusData")
-dm = rows("Daily_Monitor", "A5:L1100")
-check("import full: XX-1/XX-2 rate+IWHP identical to original", all(dm[i][j] == dm0[i][j] for i in range(len(dm0)) for j in (1, 2, 9, 10)))
+dm = rows("Daily_Monitor", "A5:N1100")
+check("import full: XX-1/XX-2 rate+IWHP+choke identical to original", all(dm[i][j] == dm0[i][j] for i in range(len(dm0)) for j in (1, 2, 3, 12, 13)))
 c = cal()
 check("import full: calibration test points unchanged", all(abs(c[w]["TEST_RATE"] - c0[w]["TEST_RATE"]) < 1e-9 for w in WATER))
 
 # ============================================================ formula edge cases (BUG-14/15/16/18)
 wset("XX-2", "FRIC_MULT", 0); doc.calculateAll()
-blk2 = rows("Daily_Monitor", "J5:Q1100")
-check("BUG-15 friction multiplier 0: no errors, model rate numeric", errors_in("Daily_Monitor", "J5:Q1100") == "" and any(isinstance(x[4], float) and x[4] > 0 for x in blk2), errors_in("Daily_Monitor", "J5:Q1100")[:100])
+blk2 = rows("Daily_Monitor", "M5:W1100")
+check("BUG-15 friction multiplier 0: no errors, model rate numeric", errors_in("Daily_Monitor", "M5:W1100") == "" and any(isinstance(x[7], float) and x[7] > 0 for x in blk2), errors_in("Daily_Monitor", "M5:W1100")[:100])
 wset("XX-2", "FRIC_MULT", 1.0)
 s0, e0 = wget("XX-11", "CAL_START"), wget("XX-11", "CAL_END")
 wset("XX-11", "CAL_START", 40000.0); wset("XX-11", "CAL_END", 40010.0); doc.calculateAll()
-check("BUG-16 no data in calibration window: no #VALUE! in Pwf / Hall", errors_in("Daily_Monitor", "R5:Y1100") == "", errors_in("Daily_Monitor", "R5:Y1100")[:100])
+check("BUG-16 no data in calibration window: no #VALUE! in Pwf / Hall", errors_in("Daily_Monitor", "X5:AH1100") == "", errors_in("Daily_Monitor", "X5:AH1100")[:100])
 wset("XX-11", "CAL_START", s0); wset("XX-11", "CAL_END", e0)
-z0 = S("Daily_Monitor").getCellRangeByName("Z5:Z1100").getDataArray()
-S("Daily_Monitor").getCellRangeByName("Z5:Z1100").setDataArray(tuple((5000.0,) if i < 6 else (0.0,) for i in range(len(z0))))
+z0 = S("Daily_Monitor").getCellRangeByName("AI5:AI1100").getDataArray()
+S("Daily_Monitor").getCellRangeByName("AI5:AI1100").setDataArray(tuple((5000.0,) if i < 6 else (0.0,) for i in range(len(z0))))
 doc.calculateAll()
-check("BUG-14 median rate 0: QC of positive days has no #DIV/0!", errors_in("Daily_Monitor", "Z5:AG1100") == "" and rows("Calibration", "C9:C9")[0][0] == 0 and rows("Daily_Monitor", "AB5:AB5")[0][0] in ("OK", "WHP OUTLIER"), (errors_in("Daily_Monitor", "Z5:AG1100")[:100], rows("Daily_Monitor", "AB5:AB5")))
-S("Daily_Monitor").getCellRangeByName("Z5:Z1100").setDataArray(z0)
+check("BUG-14 median rate 0: QC of positive days has no #DIV/0!", errors_in("Daily_Monitor", "AI5:AS1100") == "" and rows("Calibration", "C9:C9")[0][0] == 0 and rows("Daily_Monitor", "AN5:AN5")[0][0] in ("OK", "WHP OUTLIER"), (errors_in("Daily_Monitor", "AI5:AS1100")[:100], rows("Daily_Monitor", "AN5:AN5")))
+S("Daily_Monitor").getCellRangeByName("AI5:AI1100").setDataArray(z0)
 doc.calculateAll()
 j2 = cell("Sensitivity", "I36") - cell("Sensitivity", "B7") + cell("Sensitivity", "H36")
 setc("Sensitivity", "J2", j2); doc.calculateAll()
 check("BUG-18 crossing exactly at the last grid rate (16,000) is not '> grid'", abs(cell("Sensitivity", "E41") - 16000) < 1e-6, cell("Sensitivity", "E41"))
 setc("Sensitivity", "J2", 300); doc.calculateAll()
-check("no formula errors anywhere (except Plot NA gaps)", all(errors_in(sh, "A1:EZ1300") == "" for sh in ("Control", "Wells", "Daily_Monitor", "Calibration", "Sensitivity", "Prosper_Results")),
-      {sh: errors_in(sh, "A1:EZ1300")[:80] for sh in ("Wells", "Daily_Monitor", "Calibration", "Sensitivity")})
+# ---- V2-09 / BUG-13 RLIC day rules (rows 5..13 of XX-1, restored afterwards)
+rule_cases = [  # rate, IWHP, choke -> Day status, Pressure, QC
+    ((8800.0, 498.0, 55.0), ("ACTIVE", "VALID", "OK")),
+    ((8800.0, 0.0, 55.0), ("ACTIVE", "REJECTED", "PRESSURE REJECTED")),
+    ((8800.0, "", 55.0), ("ACTIVE", "MISSING", "PRESSURE MISSING")),
+    ((8800.0, 100.0, 0.0), ("INACTIVE (CHOKE)", "", "INACTIVE (CHOKE)")),
+    ((8800.0, 100.0, 3.0), ("INACTIVE (CHOKE)", "", "INACTIVE (CHOKE)")),
+    ((8800.0, 100.0, ""), ("INACTIVE (CHOKE)", "", "INACTIVE (CHOKE)")),
+    ((8800.0, 480.0, 0.0), ("CHECK CHOKE", "", "CHECK CHOKE")),
+    ((0.0, 480.0, 55.0), ("SHUT-IN", "", "SHUT-IN")),
+    (("", "", ""), ("NO DATA", "", "NO DATA")),
+]
+rng = S("Daily_Monitor").getCellRangeByName("B5:D13"); b0 = rng.getDataArray()
+for i, (vals, _) in enumerate(rule_cases):
+    for j, val in enumerate(vals):
+        c_ = S("Daily_Monitor").getCellByPosition(1 + j, 4 + i)
+        if val == "": c_.setString("")
+        else: c_.setValue(val)
+doc.calculateAll()
+got = rows("Daily_Monitor", "E5:G13")
+check("V2-09 RLIC day rules: status / pressure / QC for every rule row", [tuple(g) for g in got] == [e for _, e in rule_cases], [(tuple(g), e) for g, (_, e) in zip(got, rule_cases) if tuple(g) != e])
+rng.setDataArray(b0); doc.calculateAll()
+check("no formula errors anywhere (except Plot NA gaps)", all(errors_in(sh, "A1:FZ1300") == "" for sh in ("Control", "Wells", "Daily_Monitor", "Calibration", "Sensitivity", "Prosper_Results")),
+      {sh: errors_in(sh, "A1:FZ1300")[:80] for sh in ("Wells", "Daily_Monitor", "Calibration", "Sensitivity")})
 
 print(f"\nRESULT: {len(PASS)} passed, {len(FAIL)} failed: {FAIL}")

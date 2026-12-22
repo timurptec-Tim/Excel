@@ -98,8 +98,9 @@ def put(ws, r, c, v, font=F_CALC, fmt=None, fill=None, comment=None):
 rd = wb.active
 rd.title = "README"
 readme = [
-    ("RLIC Injector Well Model  -  Excel <-> PROSPER (OpenServer)   [V2 baseline]", F_T),
-    ("V2 = audit corrections: protected saves, approval flag, backups, required tags, PI status, safe import, auto date range.", F_N),
+    ("RLIC Injector Well Model  -  Excel <-> PROSPER (OpenServer)   [V3 baseline]", F_T),
+    ("V2/V3 = audit corrections: protected saves, approval flag, backups, required tags, accepted-calibration identity, numeric result checks,", F_N),
+    ("        sensitivity run status, file-wide duplicate handling, RLIC choke-based day rules, auto date range.", F_N),
     ("", None),
     ("PURPOSE", F_B),
     ("Excel holds the well model inputs and the injection status data. A VBA module (RLIC_Prosper_Link.bas) pushes the inputs to", None),
@@ -114,7 +115,8 @@ readme = [
     ("SHEETS", F_B),
     ("Control          Run settings: PROSPER file folder, templates, backup folder, calc command, calibration tags, tolerance, selected well.", None),
     ("Wells            One row per well: PROSPER file, run flag, APPROVED flag, reservoir, completion, fluid, calibration window.", None),
-    ("Daily_Monitor    Daily Rate and IWHP per well (from RLIC_status_3y) with QC flag, native Pwf, model rate, actual/model ratio, Hall plot.", None),
+    ("Daily_Monitor    Daily Rate, IWHP and choke per well (from RLIC_status_3y) with day status, pressure evidence, QC flag, native Pwf,", None),
+    ("                 model rate, actual/model ratio and Hall plot.", None),
     ("Calibration      Test point per well (average of QC = OK days in the calibration window), native VLP, calibrated injectivity index,", None),
     ("                 theoretical II and implied skin, and comparison with PROSPER results. PI_STATE says whether the last", None),
     ("                 PROSPER calibration still matches the current inputs (CURRENT) or not (OUTDATED / NOT CALIBRATED).", None),
@@ -159,10 +161,16 @@ readme = [
     ("Gas (AGI) wells: QC and PROSPER link only; the native model covers water injectors.", None),
     ("", None),
     ("QC RULES (Daily_Monitor)", F_B),
-    ("MISSING = no rate or IWHP; SHUT-IN = rate <= 0; RATE OUTLIER = |rate/median - 1| > Control tolerance (skipped when the median is 0);", None),
-    ("WHP OUTLIER = |IWHP - median| > tolerance.  Import: a number stored as text is read as a number; for a date repeated in the file a", None),
-    ("value beats a blank, and between two different values the later row wins and the conflict is logged as a warning.", None),
-    ("Only QC = OK days are used for calibration, model ratio, cumulative injection and Hall plot.", None),
+    ("Day status (RLIC rules, thresholds on Control!C27:C28): NO DATA = no rate, IWHP or choke; MISSING RATE; SHUT-IN = rate <= 0;", None),
+    ("  ACTIVE = rate > 0 and choke > 5 %; INACTIVE (CHOKE) = rate > 0, choke <= 5 % or missing, IWHP <= 250 psig;", None),
+    ("  CHECK CHOKE = rate > 0, choke <= 5 % or missing, IWHP > 250 psig (excluded until the choke is checked).", None),
+    ("Pressure (active days only): VALID = IWHP > 0; REJECTED = IWHP <= 0; MISSING = no IWHP. The rate of an active day stays valid evidence.", None),
+    ("QC (final): the day status when not ACTIVE; PRESSURE REJECTED / PRESSURE MISSING; RATE OUTLIER = |rate/median - 1| > Control", None),
+    ("  tolerance (skipped when the median is 0); WHP OUTLIER = |IWHP - median| > tolerance; otherwise OK.", None),
+    ("Calibration eligibility = QC OK. PROSPER simulation eligibility = Day status ACTIVE and Pressure VALID.", None),
+    ("Import: a number stored as text is read as a number; for a well and date repeated anywhere in the file a value beats a blank,", None),
+    ("and between two different values the later row wins and the conflict is logged as a warning. Choke is imported when the file has it.", None),
+    ("Only QC = OK days are used for calibration, model ratio, cumulative injection and Hall plot.  Gas wells use the same day rules.", None),
     ("", None),
     (f"Status data: RLIC_status_3y (DUMMY synthetic), {D0:%d-%b-%Y} to {D1:%d-%b-%Y}, {len(wells)} wells "
      f"({len(water_wells)} water injectors, {len(gas_wells)} acid-gas injectors).", None),
@@ -203,6 +211,8 @@ controls = [
     (21, "Push inputs whenever a file is opened (Y/N)", "Y", "Y = Run / Calibrate / Sensitivity re-push the Excel inputs of APPROVED wells after opening each .Out. A failed required input stops that well.", False),
     (25, "Template .Out for GAS injectors (optional)", r"C:\PROSPER\RLIC\TEMPLATE_GAS_INJ.Out", "Copied for missing gas injector files only. Blank = gas wells are skipped.", True),
     (26, "Backup folder (copy of the .Out before each save)", r"C:\PROSPER\RLIC\Backup", "Blank = <PROSPER file folder>\\Backup. A save is cancelled if the backup copy fails.", True),
+    (27, "Choke above which a day with rate > 0 is ACTIVE (%)", 5, "RLIC rule: rate > 0 and choke > this value = active injection day.", False),
+    (28, "IWHP limit for a closed / missing choke (psig)", 250, "Rate > 0, choke <= C27 or missing: IWHP <= this = INACTIVE (CHOKE); above it = CHECK CHOKE. Both are excluded.", False),
 ]
 for r, n, v, note, assumed in controls:
     put(ct, r, 2, n, F_B)
@@ -325,11 +335,13 @@ def wref(key, row):
 dm = wb.create_sheet("Daily_Monitor")
 dm["A1"] = "DAILY MONITOR  -  status data (blue, imported) + QC + native model per day"
 dm["A1"].font = F_T
-dm["A2"] = ("Rate: water bbl/d, gas MMscf/d (assumed). IWHP psig. QC = OK rows feed calibration, ratio, cumulative and Hall plot. "
-            "Re-import with macro 'Import status data'.")
+dm["A2"] = ("Rate: water bbl/d, gas MMscf/d (assumed). IWHP psig. Choke %. Day status = RLIC rule (active injection), Pressure = "
+            "pressure evidence on active days, QC = final flag: only QC = OK rows feed calibration, model ratio, cumulative and Hall plot.")
 dm["A2"].font = F_N
-WB_COLS = ["Rate", "IWHP", "QC", "Pwf native (psig)", "Model rate @IWHP", "Actual / model", "Cum inj OK (bbl)", "Hall sum (psi.d)"]
-GB_COLS = ["Rate", "IWHP", "QC"]
+WB_COLS = ["Rate", "IWHP", "Choke", "Day status", "Pressure", "QC", "Pwf native (psig)", "Model rate @IWHP",
+           "Actual / model", "Cum inj OK (bbl)", "Hall sum (psi.d)"]
+GB_COLS = ["Rate", "IWHP", "Choke", "Day status", "Pressure", "QC"]
+OFF = {k: i for i, k in enumerate(WB_COLS)}          # column offset inside a well block
 R0 = 5                     # first data row
 RN = R0 + NDAY - 1
 hdr(dm, 4, 1, "Date", 12)
@@ -346,7 +358,7 @@ for w in wells:
     dm.merge_cells(start_row=3, start_column=col, end_row=3, end_column=col + len(cols) - 1)
     hdr(dm, 3, col, w)
     for j, h in enumerate(cols):
-        hdr(dm, 4, col + j, h, 10 if j != 2 else 13)
+        hdr(dm, 4, col + j, h, {"Choke": 7, "Day status": 15, "Pressure": 10, "QC": 15}.get(h, 10))
     col += len(cols)
 dm.row_dimensions[4].height = 44
 dm.freeze_panes = "B5"
@@ -415,7 +427,7 @@ for n, w in enumerate(wells):
     CROW[w] = r
     wr = WROW[w]
     b = BLOCK[w]
-    rc, pc, qc = CL(b), CL(b + 1), CL(b + 2)
+    rc, pc, qc = CL(b), CL(b + 1), CL(b + OFF["QC"])
     dr = f"Daily_Monitor!$A${R0}:$A${RN}"
     rr = f"Daily_Monitor!${rc}${R0}:${rc}${RN}"
     pr = f"Daily_Monitor!${pc}${R0}:${pc}${RN}"
@@ -439,11 +451,14 @@ for n, w in enumerate(wells):
         "D_RATE": f'=IF(AND(ISNUMBER({C("PR_RATE")}),ISNUMBER({C("TEST_RATE")})),{C("PR_RATE")}/{C("TEST_RATE")}-1,"")',
         "CAL_PI": f'=IFERROR(IF(INDEX(Prosper_Results!$M:$M,MATCH({C("WELL")},Prosper_Results!$A:$A,0))="","",INDEX(Prosper_Results!$M:$M,MATCH({C("WELL")},Prosper_Results!$A:$A,0))),"")',
         "PI_STATE": (f'=IF(IFERROR(INDEX(Prosper_Results!$N:$N,MATCH({C("WELL")},Prosper_Results!$A:$A,0))&"","")="","NOT CALIBRATED",'
-                     f'IF(INDEX(Prosper_Results!$N:$N,MATCH({C("WELL")},Prosper_Results!$A:$A,0))&""={C("CAL_SIG_NOW")},"CURRENT","OUTDATED"))'),
+                     f'IF(AND(INDEX(Prosper_Results!$N:$N,MATCH({C("WELL")},Prosper_Results!$A:$A,0))&""={C("CAL_SIG_NOW")},'
+                     f'LEFT(INDEX(Prosper_Results!$Q:$Q,MATCH({C("WELL")},Prosper_Results!$A:$A,0))&"",7)<>"INVALID"),"CURRENT","OUTDATED"))'),
         "CAL_SIG_NOW": "=" + '&"|"&'.join(
             [wref(k, wr) for k in SIG_KEYS]
             + [f'IF(ISNUMBER({C("TEST_RATE")}),ROUND({C("TEST_RATE")},2),"")',
-               f'IF(ISNUMBER({C("TEST_WHP")}),ROUND({C("TEST_WHP")},3),"")']),
+               f'IF(ISNUMBER({C("TEST_WHP")}),ROUND({C("TEST_WHP")},3),"")',
+               f'"FILE="&Control!$C$5&"/"&{wref("PROSPER_FILE", wr)}',
+               f'"SRC="&IF(AND({wref("APPROVED", wr)}="Y",Control!$C$21="Y"),"EXCEL","FILE")']),
         "PI_PUSH": (f'=IF(AND({C("PI_STATE")}="CURRENT",ISNUMBER({C("CAL_PI")})),{C("CAL_PI")},IF(ISNUMBER({C("II_CAL")}),{C("II_CAL")},""))' if not gas
                     else f'=IF(AND({C("PI_STATE")}="CURRENT",ISNUMBER({C("CAL_PI")})),{C("CAL_PI")},"")'),
     }
@@ -482,49 +497,61 @@ LASTC = 5 + len(wells)
 ca.cell(LASTC + 2, 1, "Native model assumes fresh-water-like density from salinity at standard conditions (no P/T correction), "
         "constant viscosity, tubing to mid-perf MD, no choke loss below the IWHP gauge.").font = F_N
 ca.cell(LASTC + 3, 1, "Implied skin uses the Wells reservoir inputs (k, h, re, rw), which are ASSUMED placeholders: interpret only after replacing them.").font = F_N
-ca.cell(LASTC + 4, 1, "PI_STATE: CURRENT = the last converged PROSPER PI was calibrated with today's inputs and test point; OUTDATED = an input "
-        "in CAL_SIG_NOW changed since, so PI_PUSH falls back to the native II until you recalibrate.").font = F_N
+ca.cell(LASTC + 4, 1, "PI_STATE: CURRENT = the last accepted PROSPER calibration matches today's inputs, test point, .Out file name and input source "
+        "(EXCEL = APPROVED Excel inputs pushed, FILE = inputs in the .Out); OUTDATED = one of them changed, or the macros found that the .Out file "
+        "or the Prosper_Map tags changed since (Prosper_Results!CAL_SIG starts with INVALID). PI_PUSH then falls back to the native II.").font = F_N
 
 # ---------------------------------------------------------------- Daily_Monitor data + formulas
 TOLR = "Control!$C$16"
 TOLP = "Control!$C$17"
+CHOKE_ON = "Control!$C$27"
+P_LOW = "Control!$C$28"
 for w in wells:
     b = BLOCK[w]
     s = series[w]
     cr = CROW[w]
     gas = w in gas_wells
-    rc, pc, qcl = CL(b), CL(b + 1), CL(b + 2)
+    rc, pc, chc = CL(b), CL(b + 1), CL(b + OFF["Choke"])
+    dsc, psc, qcl = CL(b + OFF["Day status"]), CL(b + OFF["Pressure"]), CL(b + OFF["QC"])
     for i, d in enumerate(days):
         r = R0 + i
-        rate, whp, _ch = s.get(d, (None, None, None))
-        c1 = dm.cell(r, b, rate if isinstance(rate, (int, float)) else None)
-        c1.font = F_IN
-        c1.number_format = "#,##0.0" if gas else "#,##0"
-        c2 = dm.cell(r, b + 1, whp if isinstance(whp, (int, float)) else None)
-        c2.font = F_IN
-        c2.number_format = "0.0"
-        R, P = f"{rc}{r}", f"{pc}{r}"
-        dm.cell(r, b + 2, (
-            f'=IF(OR(NOT(ISNUMBER({R})),NOT(ISNUMBER({P}))),"MISSING",IF({R}<=0,"SHUT-IN",'
+        rate, whp, chk = s.get(d, (None, None, None))
+        for off, v, fmt in ((0, rate, "#,##0.0" if gas else "#,##0"), (1, whp, "0.0"), (OFF["Choke"], chk, "0")):
+            c_ = dm.cell(r, b + off, v if isinstance(v, (int, float)) else None)
+            c_.font = F_IN
+            c_.number_format = fmt
+        R, P, CH = f"{rc}{r}", f"{pc}{r}", f"{chc}{r}"
+        DS, PS = f"{dsc}{r}", f"{psc}{r}"
+        # RLIC day rules: active injection needs rate > 0 and choke above the threshold
+        dm.cell(r, b + OFF["Day status"], (
+            f'=IF(AND({R}="",{P}="",{CH}=""),"NO DATA",IF(NOT(ISNUMBER({R})),"MISSING RATE",IF({R}<=0,"SHUT-IN",'
+            f'IF(AND(ISNUMBER({CH}),N({CH})>{CHOKE_ON}),"ACTIVE",'
+            f'IF(AND(ISNUMBER({P}),N({P})>{P_LOW}),"CHECK CHOKE","INACTIVE (CHOKE)")))))')).font = F_CALC
+        dm.cell(r, b + OFF["Pressure"], (
+            f'=IF({DS}<>"ACTIVE","",IF(NOT(ISNUMBER({P})),"MISSING",IF({P}<=0,"REJECTED","VALID")))')).font = F_CALC
+        dm.cell(r, b + OFF["QC"], (
+            f'=IF({DS}<>"ACTIVE",{DS},IF({PS}<>"VALID","PRESSURE "&{PS},'
             f'IF(IF(N({cref("MED_RATE", cr)})>0,ABS({R}/{cref("MED_RATE", cr)}-1)>{TOLR},FALSE),"RATE OUTLIER",'
             f'IF(ABS({P}-{cref("MED_WHP", cr)})>{TOLP},"WHP OUTLIER","OK"))))')).font = F_CALC
         if gas:
             continue
         Q = f"{qcl}{r}"
         PH, PRES, II, K = cref("PH", cr), cref("PRES", cr), cref("II_CAL", cr), cref("KFRIC", cr)
-        pwf = f"{CL(b + 3)}{r}"
-        mdl = f"{CL(b + 4)}{r}"
-        dm.cell(r, b + 3, f'=IF(AND({Q}="OK",ISNUMBER({K})),{P}+{PH}-{K}*{R}^2,"")').number_format = "#,##0.0"
-        dm.cell(r, b + 4, f'=IF(AND({Q}="OK",ISNUMBER({II}),ISNUMBER({K})),'
-                          f'IF({P}+{PH}-{PRES}<=0,0,IF({K}<=0,{II}*({P}+{PH}-{PRES}),'
-                          f'(SQRT(1+4*{II}^2*{K}*({P}+{PH}-{PRES}))-1)/(2*{II}*{K}))),"")'
+        o_pwf, o_mdl, o_rat, o_cum, o_hall = (OFF[k] for k in ("Pwf native (psig)", "Model rate @IWHP", "Actual / model",
+                                                                 "Cum inj OK (bbl)", "Hall sum (psi.d)"))
+        pwf = f"{CL(b + o_pwf)}{r}"
+        mdl = f"{CL(b + o_mdl)}{r}"
+        dm.cell(r, b + o_pwf, f'=IF(AND({Q}="OK",ISNUMBER({K})),{P}+{PH}-{K}*{R}^2,"")').number_format = "#,##0.0"
+        dm.cell(r, b + o_mdl, f'=IF(AND({Q}="OK",ISNUMBER({II}),ISNUMBER({K})),'
+                              f'IF({P}+{PH}-{PRES}<=0,0,IF({K}<=0,{II}*({P}+{PH}-{PRES}),'
+                              f'(SQRT(1+4*{II}^2*{K}*({P}+{PH}-{PRES}))-1)/(2*{II}*{K}))),"")'
                 ).number_format = "#,##0"
-        dm.cell(r, b + 5, f'=IF(AND(ISNUMBER({mdl}),N({mdl})>0),{R}/{mdl},"")').number_format = "0.000"
-        prev_c = f"{CL(b + 6)}{r - 1}" if i else "0"
-        prev_h = f"{CL(b + 7)}{r - 1}" if i else "0"
-        dm.cell(r, b + 6, f'={prev_c}+IF({Q}="OK",{R},0)').number_format = "#,##0"
-        dm.cell(r, b + 7, f'={prev_h}+IF(AND({Q}="OK",ISNUMBER({pwf})),{pwf}-{PRES},0)').number_format = "#,##0"
-        for j in range(3, 8):
+        dm.cell(r, b + o_rat, f'=IF(AND(ISNUMBER({mdl}),N({mdl})>0),{R}/{mdl},"")').number_format = "0.000"
+        prev_c = f"{CL(b + o_cum)}{r - 1}" if i else "0"
+        prev_h = f"{CL(b + o_hall)}{r - 1}" if i else "0"
+        dm.cell(r, b + o_cum, f'={prev_c}+IF({Q}="OK",{R},0)').number_format = "#,##0"
+        dm.cell(r, b + o_hall, f'={prev_h}+IF(AND({Q}="OK",ISNUMBER({pwf})),{pwf}-{PRES},0)').number_format = "#,##0"
+        for j in range(o_pwf, o_hall + 1):
             dm.cell(r, b + j).font = F_CALC
 
 def style_series(s_, kind, color, size=None):
@@ -602,10 +629,17 @@ hdr(se, OR0 + 1, 9, "Rate diff")
 hdr(se, OR0 + 1, 10, "IWHP used by PROSPER run")
 put(se, OR0, 7, "PROSPER run for:", F_B)
 put(se, OR0, 8, None, F_LINK)
-put(se, OR0, 9, (f'=IF(H{OR0}="","(no PROSPER run)",IF(AND(H{OR0}=$B$4,SUMPRODUCT(--(J{OR0 + 2}:J{OR0 + 6}<>D{OR0 + 2}:D{OR0 + 6}))=0),'
-                 f'"PROSPER points match this well","STALE: PROSPER points are for "&H{OR0}&" / other IWHP cases - rerun WHP sensitivity"))'), F_CALC)
+put(se, OR0, 9, (f'=IF(H{OR0}="","NOT RUN",IF(OR(H{OR0}<>$B$4,K{OR0}<>L{OR0},SUMPRODUCT(--(J{OR0 + 2}:J{OR0 + 6}<>D{OR0 + 2}:D{OR0 + 6}))>0),'
+                 f'"STALE: well, IWHP cases, inputs, .Out file or PI changed since the PROSPER run - rerun WHP sensitivity",J{OR0}))'), F_CALC)
+put(se, OR0, 10, None, F_LINK)        # run result written by the macro: COMPLETE / PARTIAL / FAILED (n/5)
+put(se, OR0, 11, None, F_N)           # model signature at the run, written by the macro
+put(se, OR0, 12, (f'=INDEX(Calibration!${CL(CK["CAL_SIG_NOW"])}:${CL(CK["CAL_SIG_NOW"])},$B$5)&"|PI="&'
+                  f'INDEX(Calibration!${CL(CK["PI_PUSH"])}:${CL(CK["PI_PUSH"])},$B$5)&"|"&'
+                  f'INDEX(Calibration!${CL(CK["PI_STATE"])}:${CL(CK["PI_STATE"])},$B$5)'), F_N)
+se.cell(OR0 - 1, 11, "Model signature at the PROSPER run / now (K and L must match):").font = F_N
 se.cell(OR0 + 8, 4, "Native: solved by interpolating the VLP and IPR curves on the rate grid (first crossing). "
-        "PROSPER columns G:H and J are written by the macro; Rate diff is blank when they belong to another well or other IWHP cases.").font = F_N
+        "PROSPER columns G:H and J are written by the macro; Rate diff is blank when the run is STALE (other well, IWHP cases, inputs, "
+        ".Out file or PI). Run result: COMPLETE = every case calculated, PARTIAL = some failed, FAILED = none.").font = F_N
 for j in range(len(WHPS)):
     r = OR0 + 2 + j
     vc = CL(10 + j)
@@ -623,7 +657,7 @@ for j in range(len(WHPS)):
     put(se, r, 6, f'=IF(ISNUMBER(E{r}),$B$6+E{r}/$B$8,"")', fmt="#,##0")
     put(se, r, 7, None, F_LINK, "#,##0")
     put(se, r, 8, None, F_LINK, "#,##0")
-    put(se, r, 9, f'=IF(AND(ISNUMBER(G{r}),ISNUMBER(E{r}),N(E{r})>0,$H${OR0}=$B$4,J{r}=D{r}),G{r}/E{r}-1,"")', fmt="0.0%")
+    put(se, r, 9, f'=IF(AND(ISNUMBER(G{r}),ISNUMBER(E{r}),N(E{r})>0,LEFT($I${OR0},5)<>"STALE",$H${OR0}=$B$4,J{r}=D{r}),G{r}/E{r}-1,"")', fmt="0.0%")
     put(se, r, 10, None, F_LINK, "0")
 
 ch = ScatterChart()
@@ -672,16 +706,17 @@ for i in range(NDAY):
     dr_ = R0 + i
     idx = i + 1
 
-    def g(off):
-        return f"INDEX({area},ROW()-4,$D$2+{off})"
+    def g(key):
+        return f"INDEX({area},ROW()-4,$D$2+{OFF[key] + 1})"
     put(pl, r, 1, f"=Daily_Monitor!$A{dr_}", F_LINK, "dd-mmm-yyyy")
-    put(pl, r, 2, f'=IF({g(3)}="OK",{g(1)},NA())', fmt="#,##0")
-    put(pl, r, 3, f'=IF(ISNUMBER({g(5)}),{g(5)},NA())', fmt="#,##0")
-    put(pl, r, 4, f'=IF(ISNUMBER({g(6)}),{g(6)},NA())', fmt="0.000")
-    put(pl, r, 5, f'=IFERROR(AVERAGEIF(INDEX({area},MAX(1,ROW()-33),$D$2+6):INDEX({area},ROW()-4,$D$2+6),">0"),NA())', fmt="0.000")
-    put(pl, r, 6, f"={g(7)}", fmt="#,##0")
-    put(pl, r, 7, f"={g(8)}", fmt="#,##0")
-    put(pl, r, 8, f'=IF({g(3)}="OK",{g(2)},NA())', fmt="0.0")
+    ro = OFF["Actual / model"] + 1
+    put(pl, r, 2, f'=IF({g("QC")}="OK",{g("Rate")},NA())', fmt="#,##0")
+    put(pl, r, 3, f'=IF(ISNUMBER({g("Model rate @IWHP")}),{g("Model rate @IWHP")},NA())', fmt="#,##0")
+    put(pl, r, 4, f'=IF(ISNUMBER({g("Actual / model")}),{g("Actual / model")},NA())', fmt="0.000")
+    put(pl, r, 5, f'=IFERROR(AVERAGEIF(INDEX({area},MAX(1,ROW()-33),$D$2+{ro}):INDEX({area},ROW()-4,$D$2+{ro}),">0"),NA())', fmt="0.000")
+    put(pl, r, 6, f'={g("Cum inj OK (bbl)")}', fmt="#,##0")
+    put(pl, r, 7, f'={g("Hall sum (psi.d)")}', fmt="#,##0")
+    put(pl, r, 8, f'=IF({g("QC")}="OK",{g("IWHP")},NA())', fmt="0.0")
 PR1 = 4 + NDAY
 
 
@@ -797,14 +832,16 @@ pm.cell(6 + len(maprows) + 1, 1, "Add rows freely (up to row 200). Indexed tags 
 pr = wb.create_sheet("Prosper_Results")
 pr["A1"] = "PROSPER RESULTS  -  written by macros (one row per well; last run)"
 pr["A1"].font = F_T
-pr["A2"] = "Columns A-F, M and N are read by Calibration via INDEX/MATCH. Do not move them."
+pr["A2"] = "Columns A-F, M, N and Q are read by Calibration via INDEX/MATCH. Do not move them."
 pr["A2"].font = F_N
 rh = [("WELL", "Well", 9), ("RUN_TIME", "Run time", 17), ("ACTION", "Last action", 16), ("PR_PI", "PROSPER PI (last run / matched)", 11),
       ("PR_RATE", "PROSPER rate at test IWHP", 12), ("PR_BHP", "PROSPER BHP (psig)", 11), ("ITER", "Iterations", 9),
       ("ERR", "Final rate error", 10), ("STATUS", "Status / message", 50),
       ("PI_FILE", "PI found in .Out when opened", 11), ("RESULT_TIME", "Time of rate / BHP results", 17),
       ("CAL_TIME", "Last converged calibration", 17), ("CAL_PI", "Calibrated PI", 11),
-      ("CAL_SIG", "Input signature at calibration", 40), ("LAST_BACKUP", "Last backup before save", 50)]
+      ("CAL_SIG", "Input signature at calibration", 40), ("LAST_BACKUP", "Last backup before save", 50),
+      ("CAL_MODEL", "Model identity at calibration (.Out file | file time | Prosper_Map fingerprint)", 50),
+      ("CAL_CHECK", "Model check at the last macro start (OK / INVALID: why)", 45)]
 for j, (k, h, w) in enumerate(rh, 1):
     hdr(pr, 3, j, h, w)
     c = pr.cell(4, j, k)

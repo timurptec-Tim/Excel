@@ -1,6 +1,6 @@
-# RLIC injector well model: Excel ↔ PROSPER (OpenServer), V2
+# RLIC injector well model: Excel ↔ PROSPER (OpenServer), V3
 
-V2 is the corrected standalone baseline. It fixes the audit findings in the workbook and the VBA, before any HTML integration. See [What changed in V2](#what-changed-in-v2).
+V3 is the corrected standalone baseline, built before any HTML integration. V2 fixed the first audit (BUG-01 to BUG-20). V3 fixes the second audit (V2-01 to V2-09), which includes the RLIC choke-based day rules. See [What changed in V3](#what-changed-in-v3) and [What changed in V2](#what-changed-in-v2).
 
 | File | What it is |
 |---|---|
@@ -36,14 +36,39 @@ V2 is the corrected standalone baseline. It fixes the audit findings in the work
   - Required = Y (the default): if the row is blank, has no usable tag or fails, that well stops. Nothing is calculated, calibrated or saved.
   - Required = N: the failure is only a warning. The PI push row and the PULL rows are N.
 - **Control!C21 = Y**: every time a macro opens a `.Out` file, it re-pushes the Excel inputs of APPROVED wells first.
+- **Results must be numbers**: a RESULT tag that returns text, such as "No Solution", or an empty value is not accepted. A required one makes the run "Calculation done but required results could not be read".
+- **Accepted calibration**: a calibration is accepted only when it converged **and** every required result was read as a number. Only then are CAL_PI, CAL_TIME, CAL_SIG and CAL_MODEL written. A converged PI with missing or non-numeric results is reported as "PI converged at … (trial) … NOT accepted". Nothing is recorded or saved, and PROSPER memory is reset.
 - **PI status (Calibration!PI_STATE)**:
-  - Each converged calibration stores the PI, the time and an input signature in Prosper_Results (CAL_PI, CAL_TIME, CAL_SIG). The signature covers Pres, temperatures, depths, tubing, fluid, calibration window and test point.
-  - PI_STATE reads **CURRENT** while the inputs still match. Then Calibration!PI_PUSH is the calibrated PI.
-  - PI_STATE reads **OUTDATED** after any of those inputs changes, and **NOT CALIBRATED** before the first calibration. In both cases PI_PUSH falls back to the native calibrated II.
-- **Failed calibration**: the PI that was in PROSPER memory before calibration is set back. The status says whether that worked. The file is never saved on this path. If the current PI can't be read, calibration does not start.
+  - **CURRENT** requires both of these:
+    - Calibration!CAL_SIG_NOW still equals the signature stored at calibration. The signature covers Pres, temperatures, depths, tubing, fluid, calibration window, test point, the **.Out file name** and the **input source**. The source is `SRC=EXCEL` when APPROVED Excel inputs were pushed, and `SRC=FILE` when the .Out inputs were used (APPROVED = N or Control!C21 = N).
+    - Prosper_Results!CAL_CHECK = OK. At the start of every macro, CAL_MODEL is compared with the current model: the .Out path, its file time and the Prosper_Map fingerprint. A file changed outside these macros, a renamed or missing file, or changed tags give `INVALID: why`. Saves made by these macros refresh the file time, so they don't invalidate the calibration.
+  - When CURRENT, Calibration!PI_PUSH is the calibrated PI.
+  - **OUTDATED** or **NOT CALIBRATED**: PI_PUSH falls back to the native calibrated II.
+  - A calibration made on the .Out inputs therefore can't become the pushed PI once the well is approved.
+  - Native-only inputs (viscosity, friction multiplier, permeability and the like) are left out of the signature on purpose, because they don't change the PROSPER PI.
+- **Failed or not-accepted calibration**: the PI that was in PROSPER memory just before calibration (after any push) is set back and **read back**. The status says whether that worked, and which PI the untouched .Out file still holds (PI_FILE). The file is never saved on this path. If the current PI can't be read, calibration does not start.
 
 ## Data flow
-- **Daily_Monitor:** gets Rate and IWHP per day and flags each day as MISSING, SHUT-IN, RATE OUTLIER, WHP OUTLIER or OK. The rate-outlier test is skipped when a well's median rate is 0.
+- **Daily_Monitor:** gets Rate, IWHP and Choke (%) per day and applies the RLIC day rules. Thresholds are on Control: C27 = 5 % choke and C28 = 250 psig.
+
+  | Rate | Choke | IWHP | Day status | Pressure |
+  |---|---|---|---|---|
+  | > 0 | > 5 % | > 0 | ACTIVE | VALID (then statistical QC) |
+  | > 0 | > 5 % | ≤ 0 | ACTIVE | REJECTED |
+  | > 0 | > 5 % | missing | ACTIVE | MISSING *(assumption)* |
+  | > 0 | ≤ 5 % or missing | ≤ 250 or missing | INACTIVE (CHOKE) | – |
+  | > 0 | ≤ 5 % or missing | > 250 | CHECK CHOKE *(assumption: excluded until the choke is checked)* | – |
+  | ≤ 0 | any | any | SHUT-IN | – |
+  | missing | – | – | MISSING RATE, or NO DATA when rate, IWHP and choke are all blank | – |
+
+  **QC** is the final flag:
+  - on a day that isn't ACTIVE, the day status;
+  - PRESSURE REJECTED or PRESSURE MISSING;
+  - RATE OUTLIER, when |rate/median − 1| exceeds the tolerance (skipped when the median is 0);
+  - WHP OUTLIER;
+  - otherwise OK.
+
+  Calibration eligibility = QC OK. PROSPER simulation eligibility = ACTIVE and Pressure VALID. The acid-gas wells use the same rules *(assumption)*.
 - **Calibration:** averages the OK days in each well's window into a test point (q, IWHP). The native model then gives Pwf and a calibrated II.
 - **PROSPER:** the macro pushes the PUSH tags and sets the RUN tags (test IWHP and temperature). It then runs the System calc and reads the RESULT tags (rate and BHP).
 - **Calibrate PI:** a secant search on the PI tag until the PROSPER rate matches the test rate within the Control tolerance. Each step is limited to between ×0.1 and ×10, and the best point is kept.
@@ -52,15 +77,31 @@ V2 is the corrected standalone baseline. It fixes the audit findings in the work
   - when the rate and BHP results were produced (RESULT_TIME). A Push clears the old results, because the model changed. A Pull leaves them alone.
 - **WHP sensitivity:** runs PROSPER at the IWHP cases on Sensitivity!J2:N2.
   - It stops if the other run conditions, such as the temperature, can't be set.
-  - It records the well and the IWHP values it used. When the selected well or the IWHP cases change afterwards, the sheet shows **STALE** and leaves Rate diff blank.
+  - Sensitivity!I39 shows the run status: **NOT RUN**, **COMPLETE (5/5)**, **PARTIAL (n/5)**, **FAILED (0/5)** or **STALE**.
+  - The macro records the well, the IWHP values it used and a model signature (K39). The signature is CAL_SIG_NOW plus the pushed PI and PI_STATE.
+  - Any later change gives STALE and leaves Rate diff blank: a different well, different IWHP cases, inputs, the .Out file name, the input source, the PI or the PI state.
 - **Import status data:** reads a status workbook with the same layout as `RLIC_status_3y`. It overwrites only the dates present in the file, so other history is kept.
   - A number stored as text is read as a number.
-  - For a date that appears twice in the file, a value beats a blank. Between two different values, the later row wins and the conflict is logged.
+  - For a well and date repeated **anywhere in the file** (same block, another block or another sheet), a value beats a blank. Between two different values, the later row wins and the conflict is logged.
+  - Choke (the 5th block column, headed "Choke") is imported when present. A block without it leaves the choke untouched.
   - Newer dates extend Daily_Monitor and Plot first, but never past today. Rows are inserted inside the existing ranges, so every formula and chart range grows with them.
   - Future dates, dates before the first day and unknown wells are logged.
 - **Extend date range to today:** adds empty days up to today.
 - **Log:** every OpenServer call and its status, marked OK, WARN or error. The sheet trims itself to the newest 20,000 entries once it passes 50,000.
 - **Plot:** shows actual rate against the model rate at the measured IWHP, the injectivity ratio and a Hall plot. Use it to spot loss of injectivity.
+
+## What changed in V3
+| Audit item | Fix |
+|---|---|
+| V2-01 | A calibration is recorded (CAL_*) only after every required result was read as a number. A converged PI with incomplete results is a trial: it is not recorded or saved, and PROSPER memory is reset. |
+| V2-02 | The input source (EXCEL or FILE) is part of the signature, so a calibration made on the .Out inputs is OUTDATED once the well is APPROVED (or once Control!C21 changes). |
+| V2-03 | RESULT values must be numbers. Text and empty results are rejected and logged, and a required one fails the run or calibration. |
+| V2-04 | The PI reset is read back and compared. The message gives the pre-calibration PI and the PI still in the unsaved .Out file. Memory goes back to its pre-calibration state (after any push), so it stays consistent with the inputs in memory. |
+| V2-05 | Model identity: the .Out file name is in the signature, and CAL_MODEL / CAL_CHECK record the file path, its file time and the Prosper_Map fingerprint. Each macro re-checks them at the start. |
+| V2-06 | Duplicates are resolved per well across all blocks and sheets of the file. |
+| V2-07 | The sensitivity signature includes inputs, the .Out file, the source, the pushed PI and PI_STATE. Any change gives STALE. |
+| V2-08 | Sensitivity run status: NOT RUN, COMPLETE, PARTIAL, FAILED or STALE. |
+| V2-09 / BUG-13 | Choke column and the RLIC day rules, with separate Day status, Pressure and QC columns. Thresholds are on Control!C27:C28. |
 
 ## What changed in V2
 | Audit item | Fix |
@@ -84,7 +125,7 @@ V2 is the corrected standalone baseline. It fixes the audit findings in the work
 | BUG-18 | A crossing exactly at the last grid rate (16,000 bbl/d) is no longer labelled "> grid". |
 | BUG-19 | A Push clears the old results, and RESULT_TIME is kept separate from the action time. |
 | BUG-20 | Not changed. The fixed friction coefficient used for the daily rate (k = dPf/q² at the test rate) is within **0.75 %** of the full Swamee-Jain calculation for all 13 water injectors at IWHP 300–700 psig, and exact at the test point. |
-| BUG-13 | **Open.** Aligning daily QC with the RLIC dashboard rules (choke, active-day, pressure-validity) needs the dashboard's exact rules. |
+| BUG-13 | Done in V3 (V2-09): RLIC choke-based day rules, see [Data flow](#data-flow). |
 
 ## Limits
 - All completion, reservoir and fluid inputs are **assumed placeholders** (yellow cells). Replace them with real well data before setting APPROVED = Y.
@@ -94,7 +135,13 @@ V2 is the corrected standalone baseline. It fixes the audit findings in the work
   - the deviation and equipment row indexes;
   - psig against psia;
   - the sign convention for injection rate.
-- The VBA has not been run in Excel or against a real PROSPER. It was run in LibreOffice (VBA compatibility mode) against a mock OpenServer object that simulates a water injector. `tests/test_macros.py` covers the V1 behaviour and one regression test per audit finding. Excel-only features, such as the macro buttons and the file dialog, were not exercised.
+- The VBA has not been run in Excel or against a real PROSPER. It was run in LibreOffice (VBA compatibility mode) against a mock OpenServer object that simulates a water injector. `tests/test_macros.py` covers the V1 behaviour and one regression test per finding of both audits. Excel-only features, such as the macro buttons and the file dialog, were not exercised.
+- Assumptions in the day rules, to confirm against the dashboard:
+  - CHECK CHOKE: rate > 0, choke ≤ 5 % or missing, IWHP > 250 psig. Excluded until the choke is checked.
+  - An ACTIVE day with no IWHP is PRESSURE MISSING.
+  - The acid-gas wells use the same rules.
+  - The synthetic data has choke = 55 % on every day, so these rules don't change its results.
+- External changes to a `.Out` file are detected from its file time (seconds). A copy that keeps the old file time is not detected.
 - The backup copies `<well>.*` from the model folder. If your PROSPER version keeps a model in files with other names, back those up yourself.
 - The native model covers water injectors only. The AGI wells (XX-3 and XX-4) get QC here and go through PROSPER for modelling. Their rate unit is assumed to be MMscf/d.
 - On the Plot sheet, days that are not OK return `NA()` on purpose, so the charts leave gaps.
