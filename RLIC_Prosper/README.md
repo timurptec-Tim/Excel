@@ -9,7 +9,7 @@ V3 is the corrected standalone baseline, built before any HTML integration. V2 f
 | `tools/build_workbook.py` | Regenerates the workbook from a status file: `python tools/build_workbook.py data/RLIC_status_3y.xlsx RLIC_Prosper_Well_Model.xlsx` |
 | `tools/add_cached_values.py` | Run after the build: `python tools/add_cached_values.py RLIC_Prosper_Well_Model.xlsx`. LibreOffice (headless) calculates a copy of the workbook, and the results are stored in the formula cells. Protected View and file previews then show numbers, and Excel still recalculates on open. |
 | `data/RLIC_status_3y.xlsx` | Source status data. It is DUMMY synthetic data for 15 wells (13 water injectors and 2 acid-gas injectors), covering 15-Oct-2023 to 14-Oct-2026. |
-| `tests/` | Macro test harness. It runs the real VBA in LibreOffice (VBA compatibility mode) against a mock OpenServer object: `python3 tests/run_harness.py RLIC_Prosper_Well_Model.xlsx vba/RLIC_Prosper_Link.bas /tmp/rlic_test` |
+| `tests/` | `python3 tests/run_all.py RLIC_Prosper_Well_Model.xlsx vba/RLIC_Prosper_Link.bas /tmp/rlic_test` runs the real VBA in LibreOffice (VBA compatibility mode) against a mock OpenServer object, in four independent parts at the same time. `python3 tests/check_tables.py RLIC_Prosper_Well_Model.xlsx` recalculates Well_Summary, Comparison and What_If in plain Python and compares every number. |
 
 ## Set-up (Windows, Excel desktop, PROSPER with an OpenServer licence)
 1. Open the workbook and save it as `.xlsm`.
@@ -26,7 +26,7 @@ V3 is the corrected standalone baseline, built before any HTML integration. V2 f
 
 ## Workbook design
 Every sheet uses the same look. It is built by `tools/build_workbook.py` and changes no cell, row or key that the macros read.
-- **Title band:** each sheet opens with a navy band and a one-line note. Tabs are coloured by role: blue = inputs (Control, Wells, Prosper_Map), teal = data and model (Daily_Monitor, Calibration), violet = analysis (Sensitivity, Plot), slate = macro outputs (Prosper_Results, Prosper_Readback, Log).
+- **Title band:** each sheet opens with a navy band and a one-line note. Tabs are coloured by role: blue = inputs (Control, Wells, Prosper_Map), teal = data and model (Daily_Monitor, Calibration), violet = analysis (Well_Summary, Comparison, What_If, Sensitivity, Plot), slate = macro outputs (Prosper_Results, Prosper_Readback, Log).
 - **Tables:** light headers with a navy rule, hairline rows, banded rows on the long sheets and no gridlines. Field-key rows are small grey monospace text.
 - **Colour meaning is unchanged:**
   - blue text in a light field = input;
@@ -37,6 +37,23 @@ Every sheet uses the same look. It is built by `tools/build_workbook.py` and cha
 - **Control:** the settings are grouped (files, commands, safety, calibration, QC, run, day rules), with a status box for the last macro. `InstallButtons` draws rounded action buttons from F4, colour-coded by group: navy = workflow steps 1–5, teal = one-pass, violet = analysis, slate = data. It also removes the grey buttons of earlier versions.
 - **README sheet:** a cover page with a colour legend and links to every sheet.
 - **Charts:** a light frame, horizontal gridlines only, the legend underneath, and series colours from a colour-blind-checked palette.
+
+## Summary and comparison tables
+All are live formulas on the other sheets. They follow the date range when an import extends it, and the macros don't read them.
+
+| Sheet | Table | How it is calculated |
+|---|---|---|
+| Well_Summary | One row per well, totals by system | Test point from Calibration. Day counts over the whole history. Uptime = ACTIVE days / days with a rate reading. |
+| Comparison | 1. Period A against period B | OK-day averages between the dates in B5:C6. II = rate / (Pwf − Pres). The rate change is split in two: the change period A's II would give at period B's IWHP, and the rest, which is injectivity. LOSS or GAIN when II moves more than B8 (5 %, assumed). |
+| Comparison | 2. Year by year | 12-month periods from the first day of data, four years. |
+| Comparison | 3. Native model against measured rate | Error = actual / model − 1 on all OK days, compared with simply assuming the test rate every day. |
+| What_If | 1. Rate of every water injector at each IWHP | IWHP cases from Sensitivity!J2:N2. The friction factor is updated at each rate. No fracture-pressure or facility limit is applied. |
+| What_If | 2–3. Effect of a wrong input on II | Each input is moved down and up by the test size in the yellow cells (assumed). `impossible` = with that input the well could not have taken the measured rate. |
+| Prosper_Readback | Input check, from column I | After `Pull inputs`: `same`, `DIFFERENT`, `FAILED` or `not read` for all 13 inputs of each well. Run it before setting APPROVED = Y. |
+
+- Comparison uses one reservoir pressure (Wells!PRES) for all dates, so a real change of reservoir pressure shows up as a change of II.
+- The synthetic data has no relation between daily rate and IWHP. On it, the native model does worse than a constant rate, and years and periods look the same. These tables only mean something with real data.
+- With Control!C20 = Y, `Pull inputs` copies file values to Wells. The three geotherm rows (GEO_*) are compared but never copied, because they share columns with the injection temperature, survey depth and reservoir temperature.
 
 ## Protection rules
 - **Wells!APPROVED** is N by default. Only APPROVED wells are pushed to PROSPER or saved. A well with APPROVED = N runs on the inputs already in its `.Out` file, and its status ends with `[inputs as found in the .Out file (Wells!APPROVED = N)]`.
@@ -149,7 +166,7 @@ Every sheet uses the same look. It is built by `tools/build_workbook.py` and cha
   - the deviation and equipment row indexes;
   - psig against psia;
   - the sign convention for injection rate.
-- The VBA has not been run in Excel or against a real PROSPER. It was run in LibreOffice (VBA compatibility mode) against a mock OpenServer object that simulates a water injector. `tests/test_macros.py` covers the V1 behaviour and one regression test per finding of both audits. Excel-only features, such as the macro buttons and the file dialog, were not exercised.
+- The VBA has not been run in Excel or against a real PROSPER. It was run in LibreOffice (VBA compatibility mode) against a mock OpenServer object that simulates a water injector. `tests/part*.py` covers the V1 behaviour and one regression test per finding of both audits. Excel-only features, such as the macro buttons and the file dialog, were not exercised.
 - Assumptions in the day rules, to confirm against the dashboard:
   - CHECK CHOKE: rate > 0, choke ≤ 5 % or missing, IWHP > 250 psig. Excluded until the choke is checked.
   - An ACTIVE day with no IWHP is PRESSURE MISSING.

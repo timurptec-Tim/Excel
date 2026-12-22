@@ -1041,8 +1041,13 @@ Public Sub PullInputs()
                                 ws.Cells(out, 7).Value = Now
                                 ws.Cells(out, 7).NumberFormat = "dd-mmm-yyyy hh:mm"
                                 out = out + 1
-                                ' Optional overwrite of Excel inputs (Wells sheet only; Calibration holds formulas)
-                                If ok And UCase$(Ctl(20)) = "Y" And sh = SH_WELLS Then SetField sh, fld, CStr(w), pv
+                                ' Optional overwrite of Excel inputs (Wells sheet only; Calibration holds formulas).
+                                ' GEO_* rows are compared but never copied: they share Wells columns with other
+                                ' inputs (the geotherm surface temperature is not the injection temperature).
+                                If ok And UCase$(Ctl(20)) = "Y" And sh = SH_WELLS _
+                                   And Left$(UCase$(SafeStr(mp.Cells(r, 4).Value)), 4) <> "GEO_" Then
+                                    SetField sh, fld, CStr(w), pv
+                                End If
                             End If
                         End If
                     End If

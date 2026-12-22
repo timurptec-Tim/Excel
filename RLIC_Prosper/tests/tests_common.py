@@ -1,4 +1,4 @@
-import json, math, glob
+import os, json, math, glob, datetime as dt
 
 
 def msgs(): return call("TestSupport", "TS_GetMsgs")[0]
@@ -93,3 +93,47 @@ def errors_in(sheet, a1):
 
 
 def formula(sheet, a1): return S(sheet).getCellRangeByName(a1).getFormula()
+
+
+# ---------------------------------------------------------------- shared by every part
+PASS, FAIL = [], []
+
+
+def check(name, cond, info=""):
+    (PASS if cond else FAIL).append(name)
+    print(("  PASS " if cond else "  FAIL ") + name + ("" if cond else f"   -> {str(info)[:400]}"))
+
+
+WORK = os.path.dirname(FILES)
+BACKUP = os.path.join(WORK, "backup")
+K = 9e-7
+def ph(tvd): return 63.9227 / 144 * tvd
+WATER = [w for w in wells if w not in ("XX-3", "XX-4")]
+D0 = dt.date(2023, 10, 15)                       # first Daily_Monitor date (row 5)
+def dmrow(d): return 5 + (d - D0).days
+def backups(): return sorted(glob.glob(os.path.join(BACKUP, "*")))
+def st(w): return str(res()[w]["STATUS"])
+call("TestSupport", "TS_Set", False, "", "")
+dm0 = rows("Daily_Monitor", "A5:N1100")            # A date, B/C XX-1 rate/IWHP, M/N XX-2 rate/IWHP
+c0 = cal()                                        # calibration table before any test changes it
+
+
+def approve_all():
+    """Approved wells, saving on, backup folder and gas template set."""
+    set_all("APPROVED", "Y")
+    setc("Control", "C10", "Y")
+    setc("Control", "C26", BACKUP)
+    setc("Control", "C25", FILES + "/TEMPLATE_GAS.Out")
+
+
+NEW_SHEETS = ("Well_Summary", "Comparison", "What_If")
+
+
+def input_check():
+    """{well: {column title: cell text}} of the input check on Prosper_Readback (from column I)."""
+    d = rows("Prosper_Readback", "I3:Z18")
+    return {r[0]: dict(zip(d[0], r)) for r in d[1:]}
+
+
+def finish_part():
+    print(f"\nRESULT: {len(PASS)} passed, {len(FAIL)} failed: {FAIL}")

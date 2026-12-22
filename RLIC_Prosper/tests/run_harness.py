@@ -19,7 +19,7 @@ os.makedirs(FILES)
 def pv(n, v):
     p = PropertyValue(); p.Name = n; p.Value = v; return p
 
-port = 2093
+port = int(os.environ.get("RLIC_TEST_PORT", "2093"))     # run_all.py gives each part its own port
 prof = "file://" + os.path.join(WORK, "lo_profile")
 proc = subprocess.Popen(["soffice", "--headless", "--norestore", "--nologo", "--nodefault",
                          f"-env:UserInstallation={prof}",
@@ -109,7 +109,7 @@ setc("Control", "C5", FILES)
 setc("Control", "C6", os.path.join(FILES, "TEMPLATE.Out"))
 
 results = {"S": S, "HERE_T": HERE, "doc": doc, "call": call, "rows": rows, "setc": setc, "cell": cell, "wells": wells, "FILES": FILES}
-TEST = sys.argv[4] if len(sys.argv) > 4 else os.path.join(HERE, "test_macros.py")
+TEST = sys.argv[4] if len(sys.argv) > 4 else os.path.join(HERE, "part1_workflow.py")
 try:
     exec(open(TEST).read(), results)
 finally:                      # always stop LibreOffice, also when a test crashes
