@@ -1,4 +1,4 @@
-"""Recompute Well_Summary, Comparison and What_If from the raw daily data in plain Python and compare every number.
+"""Recompute Well_Summary, Comparison, What_If and Date_Check from the raw daily data in plain Python and compare every number.
 Usage: python3 tests/check_tables.py <workbook.xlsx with stored values>
 The physics is solved independently (bisection with the friction factor updated at every rate), not copied from the sheet formulas.
 """
@@ -143,6 +143,17 @@ sel = next(c.row for c in wi["A"] if str(c.value).startswith("Well (from")); w =
 order = sorted(range(6), key=lambda k: -max(abs(x) if x != "impossible" else 99 for x in eff[w][2 * k:2 * k + 2]))
 for i, k in enumerate(order):
     near(f"rank {i} name", wi.cell(sel + 2 + i, 1).value, NAME[k]); near(f"rank {i} low", wi.cell(sel + 2 + i, 2).value, eff[w][2 * k]); near(f"rank {i} high", wi.cell(sel + 2 + i, 3).value, eff[w][2 * k + 1])
+# ---------------------------------------------------------------- Date_Check (measured and native side; PROSPER needs a run)
+dc = wb["Date_Check"]; top = next(c.row for c in dc["A"] if c.value == "PT_WELL"); need = dc["B7"].value
+for i, w in enumerate(WEL):
+    for k in range(6):
+        v = [c.value for c in dc[top + 1 + 6 * i + k]]; a, b = dc.cell(5, 2 + k).value, dc.cell(6, 2 + k).value; d = ok_days(w, a, b)
+        enough = len(d) >= max(1, min(need, (b - a).days + 1)); q, p = (st.mean(x[1] for x in d), st.mean(x[2] for x in d)) if enough else (None, None)
+        near(f"date {w} {k} id", (v[0], v[1], v[2], v[3], v[4]), (w, k + 1, a, b, len(d))); near(f"date {w} {k} q", v[5], q); near(f"date {w} {k} p", v[6], p)
+        near(f"date {w} {k} in window", v[7], "YES" if a <= WEL[w]["CAL_END"] and b >= WEL[w]["CAL_START"] else "no")
+        if w in water and enough:
+            e = rate(p, WEL[w], ii(*test[w], WEL[w])); near(f"date {w} {k} native", v[8], e, 2e-4)
+            near(f"date {w} {k} Pwf", v[9], p + head(WEL[w])[1] - fric(e, WEL[w]), abs_=0.1); near(f"date {w} {k} native error", v[13], e / q - 1, abs_=2e-4)
 for b in bad[:25]: print("  DIFF", b)
 print(f"check_tables: {n} values compared, {len(bad)} different")
 sys.exit(1 if bad else 0)

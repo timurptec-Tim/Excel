@@ -73,7 +73,7 @@ NOB = Border()
 GOOD, WARN, SERIOUS, BAD, NEUTRAL = ("E3F4E8", "146C2E"), ("FEF3D6", "8A5A00"), ("FDE6D8", "9A3B12"), ("FCE3E3", "B42318"), (None, "94A3B8")
 TAB = {"README": NAVY, "Control": "2563EB", "Wells": "2563EB", "Prosper_Map": "2563EB", "Daily_Monitor": "0F766E",
        "Calibration": "0F766E", "Sensitivity": "7C3AED", "Plot": "7C3AED",
-       "Well_Summary": "7C3AED", "Comparison": "7C3AED", "What_If": "7C3AED", "Prosper_Results": "64748B",
+       "Well_Summary": "7C3AED", "Comparison": "7C3AED", "What_If": "7C3AED", "Date_Check": "7C3AED", "Calibration_History": "64748B", "Prosper_Results": "64748B",
        "Prosper_Readback": "64748B", "Log": "64748B"}
 
 # ---------------------------------------------------------------- source data
@@ -219,12 +219,14 @@ readme = [
     ("Well_Summary     Every well on one page: test point, share of injection, uptime, day counts, PROSPER status, totals by system.", None),
     ("Comparison       Period A against period B (with the cause of the rate change), year by year, and model against measurement.", None),
     ("What_If          Rate of every water injector at each IWHP, gain from extra pressure, and how far II moves when an input is wrong.", None),
+    ("Date_Check       PROSPER against measured and native rate at up to six other dates, with the calibrated PI held fixed.", None),
     ("Sensitivity      Native VLP (several IWHP) vs IPR curves for the selected water injector, plus PROSPER operating points.", None),
     ("Plot             Actual vs model rate, injectivity ratio and Hall plot for the selected water injector.", None),
     ("Prosper_Map      Excel field <-> OpenServer tag. PUSH = Excel->PROSPER, PULL = PROSPER->Excel (Prosper_Readback), RESULT = after calc.", None),
     ("                 Column J Required = Y: if that row fails, the well stops (no calc, no save). N = failure is only a warning.", None),
     ("Prosper_Results  Written by macros: PROSPER rate / BHP at test IWHP, matched PI, iterations, status, PI found in the file,", None),
     ("                 result time, calibration time / PI / input signature and the last backup made before a save.", None),
+    ("Calibration_History  One row for every calibration the macros start, and what changed since the previous one. Never overwritten.", None),
     ("Prosper_Readback Written by 'Pull inputs': PROSPER value vs Excel value for every input, and a match check per well (from column I).", None),
     ("Log              Every OpenServer call made by the macros, with errors.", None),
     ("", None),
@@ -246,6 +248,7 @@ readme = [
     ("   APPROVED and a timestamped backup copy was made first (Control!C26 backup folder). Control!C21 = Y re-pushes the Excel", None),
     ("   inputs of APPROVED wells every time a file is opened; a required input that fails stops that well.", None),
     ("   The PI pushed is Calibration!PI_PUSH: the last converged PROSPER PI while PI_STATE = CURRENT, otherwise the native calibrated II.", None),
+    ("   After calibrating, run 'PROSPER at other dates' and read Date_Check: it tests the calibrated PI away from its own test point.", None),
     ("7. 'Import status data' merges a status workbook and extends Daily_Monitor / Plot automatically when it holds newer dates", None),
     ("   (never past today; future-dated rows are reported and ignored).", None),
     ("   'Extend date range to today' adds empty days up to today. Dates before the first Daily_Monitor date are ignored and reported.", None),
@@ -276,7 +279,7 @@ readme = [
      f"({len(water_wells)} water injectors, {len(gas_wells)} acid-gas injectors).", None),
 ]
 # Cover page: navy band, version line, then sections (B = label / sheet link, C = text).
-band(rd, "RLIC Injector Well Model  ·  Excel ↔ PROSPER (OpenServer)", 4, right="V3 BASELINE   ")
+band(rd, "RLIC Injector Well Model  ·  Excel ↔ PROSPER (OpenServer)", 4, right="V4   ")
 rd.row_dimensions[2].height = 22
 note(rd, "B2", "Audit corrections V2/V3: protected saves, approval flag, backups, required tags, accepted-calibration identity, "
               "numeric result checks, sensitivity run status, file-wide duplicates, RLIC choke-based day rules, auto date range.")
@@ -1042,7 +1045,7 @@ def group(ws, r, c1, c2, text):
         ws.cell(r, c_).fill = FILL_HD
 
 
-def bar_chart(ws, title, anchor, cats, series, ytitle, fmt, horizontal=False, w=20, h=9):
+def bar_chart(ws, title, anchor, cats, series, ytitle, fmt, horizontal=False, w=20, h=9, zero=False):
     """series = [(Reference with header cell, colour)]; one series = no legend."""
     c = BarChart()
     c.type = "bar" if horizontal else "col"
@@ -1055,6 +1058,8 @@ def bar_chart(ws, title, anchor, cats, series, ytitle, fmt, horizontal=False, w=
         c.series.append(s_)
     c.set_categories(cats)
     c.gapWidth, c.height, c.width = 60, h, w
+    if zero:
+        c.y_axis.scaling.min = 0
     if horizontal:
         c.overlap = 100
         c.x_axis.scaling.orientation = "maxMin"
@@ -1140,7 +1145,7 @@ for i, sysn in enumerate(dict.fromkeys(system_of[w] for w in wells)):
     put(su, r, 4, None)
     put(su, r, 5, f"=SUMIF($B${S0}:$B${SG},A{r},$E${S0}:$E${SG})", F_CALC, "#,##0.0" if sysn in GAS_SYSTEMS else "#,##0")
 bar_chart(su, "Test rate by water injector", f"G{SY}", Reference(su, min_col=1, min_row=S0, max_row=S1),
-          [(Reference(su, min_col=5, min_row=S0 - 1, max_row=S1), "257DE0")], "Rate (bbl/d)", "#,##0", w=24)
+          [(Reference(su, min_col=5, min_row=S0 - 1, max_row=S1), "257DE0")], "Rate (bbl/d)", "#,##0", w=24, zero=True)
 su.freeze_panes = f"B{S0}"
 finish(su)
 
@@ -1434,6 +1439,185 @@ for c_, v in ((16, "=$B$5"), (17, "=$B$5+$B$6")):
 wi.freeze_panes = "B4"
 finish(wi)
 
+# ---------------------------------------------------------------- 4. Date_Check: PROSPER vs native vs measured at other dates
+# Macro RunOtherDates finds its rows and columns by the grey keys (DC_* = one row per well, PT_* = one row per well and check).
+NC = 6                                                # checks (date windows), shared by all wells
+dc = wb.create_sheet("Date_Check")
+DW = 24
+band(dc, "Date check  \u00b7  PROSPER against measured and native rate at other dates", DW)
+note(dc, "A2", "The calibrated PI is held fixed and PROSPER runs at the IWHP measured in each window. At the calibration point PROSPER matches by design, "
+               "so only windows outside the calibration window count as a test. Run 'PROSPER at other dates'. Nothing is saved.")
+for c_, w in enumerate((24, 17, 13, 13, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 17, 26, 16, 13, 13, 10, 10, 10), 1):
+    dc.column_dimensions[CL(c_)].width = w
+hdr(dc, 4, 1, "Windows to check")
+_m0 = (days[0].replace(day=1) + dt.timedelta(32)).replace(day=1)                 # first full month
+_m1 = (cal_start.replace(day=1) - dt.timedelta(1)).replace(day=1)                # last full month before the calibration window
+_mn = (_m1.year - _m0.year) * 12 + _m1.month - _m0.month
+for k in range(NC):
+    a = _m0.year * 12 + _m0.month - 1 + round(k * _mn / (NC - 1))
+    f_ = dt.date(a // 12, a % 12 + 1, 1)
+    t_ = (f_ + dt.timedelta(32)).replace(day=1) - dt.timedelta(1)
+    hdr(dc, 4, 2 + k, f"Check {k + 1}")
+    for r, v in ((5, f_), (6, t_)):
+        put(dc, r, 2 + k, v, F_IN, "dd-mmm-yyyy", FILL_IN).alignment = CTR
+put(dc, 5, 1, "From", F_CALC)
+put(dc, 6, 1, "To (same day = one day, e.g. an SRIT)", F_CALC)
+put(dc, 7, 1, "Minimum OK days", F_CALC)
+put(dc, 7, 2, 10, F_IN, "0", FILL_ASSUME).alignment = CTR
+put(dc, 8, 1, "Limit for a match", F_CALC)
+put(dc, 8, 2, 0.05, F_IN, "0%", FILL_ASSUME).alignment = CTR
+note(dc, "C7", "Counts in full only when the window is at least that long.")
+dc.column_dimensions["A"].width = 36
+V_ = 22                                                # section 1
+VK, V0 = V_ + 3, V_ + 4                                # key row, first well
+Q_ = V0 + len(wells) + 3                               # section 2
+QK, Q0 = Q_ + 3, Q_ + 4
+heading(dc, V_, "1.  Result by well", 1, DW)
+for c1, c2, t in ((1, 3, ""), (4, 10, "Windows outside the calibration window"), (11, 16, "PROSPER rate against measured, by check"), (17, 20, "Last run")):
+    group(dc, V_ + 1, c1, c2, t)
+DCOLS = [("DC_WELL", "Well"), ("DC_RESULT", "Result"), ("DC_CAL", "Calibrated PI used?"), ("DC_N", "Checks compared"), ("DC_AVG", "PROSPER typical error"),
+         ("DC_MAX", "PROSPER largest error"), ("DC_NAT", "Native typical error"), ("DC_PN", "PROSPER against native"), ("DC_BHP", "BHP: PROSPER minus native (psi)"),
+         ("DC_RANGE", "IWHP range tested (psi)")] + [(f"DC_E{k + 1}", f"Check {k + 1}") for k in range(NC)] + \
+        [("DC_PI", "PI used"), ("DC_NOTE", "Run result"), ("DC_TIME", "Run time"), ("DC_SIG", "Model at the run"), ("DC_SIGNOW", "Model now")]
+PCOLS = [("PT_WELL", "Well"), ("PT_NO", "Check"), ("PT_FROM", "From"), ("PT_TO", "To"), ("PT_N", "OK days"), ("PT_RATE", "Measured rate"), ("PT_WHP", "Measured IWHP (psig)"),
+         ("PT_INCAL", "In calibration window?"), ("PT_NATIVE", "Native rate"), ("PT_NPWF", "Native Pwf (psig)"), ("PT_PR_RATE", "PROSPER rate"),
+         ("PT_PR_BHP", "PROSPER BHP (psig)"), ("PT_EPR", "PROSPER vs measured"), ("PT_ENAT", "Native vs measured"), ("PT_EPN", "PROSPER vs native"),
+         ("PT_DBHP", "BHP difference (psi)"), ("PT_MEANS", "What it means"), ("PT_RUN", "Run"), ("PT_USED", "IWHP used"),
+         ("PT_Q1", "Working: rate, pass 1"), ("PT_K", "Working: friction"), ("PT_A1", "Working"), ("PT_A2", "Working"), ("PT_A3", "Working")]
+PC = {k: CL(i) for i, (k, _) in enumerate(PCOLS, 1)}
+DC = {k: CL(i) for i, (k, _) in enumerate(DCOLS, 1)}
+for cols, hr, kr in ((DCOLS, V_ + 2, VK), (PCOLS, Q_ + 2, QK)):
+    for j, (k, h) in enumerate(cols, 1):
+        hdr(dc, hr, j, h)
+        c = dc.cell(kr, j, k)
+        c.font, c.fill, c.alignment = F_KEY, FILL_KEY, Alignment(horizontal="center")
+    dc.row_dimensions[hr].height = 44
+heading(dc, Q_, "2.  Every well and check", 1, DW)
+for c1, c2, t in ((1, 5, "Window"), (6, 8, "Measured (average of OK days)"), (9, 10, "Native model"), (11, 12, "PROSPER"), (13, 17, "Comparison"), (18, 24, "Macro and working columns")):
+    group(dc, Q_ + 1, c1, c2, t)
+PCT = "+0.0%;-0.0%;0.0%"
+for n, w in enumerate(wells):
+    cr, wr, gas, v = CROW[w], WROW[w], w in gas_wells, V0 + n
+    p0, p1 = Q0 + n * NC, Q0 + n * NC + NC - 1
+    rf = "#,##0.0" if gas else "#,##0"
+    sg, now = f"${DC['DC_SIG']}${v}", f"${DC['DC_SIGNOW']}${v}"
+    for k in range(NC):
+        r, wc = p0 + k, CL(2 + k)
+        P = {a: f"{b}{r}" for a, b in PC.items()}
+        put(dc, r, 1, f"={wref('WELL', wr)}", F_LINK)
+        put(dc, r, 2, k + 1, F_CALC, "0").alignment = CTR
+        put(dc, r, 3, f"={wc}$5", F_CALC, "dd-mmm-yyyy")
+        put(dc, r, 4, f"={wc}$6", F_CALC, "dd-mmm-yyyy")
+        crit = period(w, P["PT_FROM"], P["PT_TO"])
+        enough = f"{P['PT_N']}>=MAX(1,MIN($B$7,{P['PT_TO']}-{P['PT_FROM']}+1))"
+        put(dc, r, 5, f"=COUNTIFS({crit})", F_CALC, "0")
+        put(dc, r, 6, f'=IF({enough},AVERAGEIFS({drng(w, "Rate")},{crit}),"")', F_CALC, rf)
+        put(dc, r, 7, f'=IF({enough},AVERAGEIFS({drng(w, "IWHP")},{crit}),"")', F_CALC, "0.0")
+        put(dc, r, 8, f'=IF(AND({P["PT_FROM"]}<={wref("CAL_END", wr)},{P["PT_TO"]}>={wref("CAL_START", wr)}),"YES","no")', F_CALC).alignment = CTR
+        if gas:
+            for c_ in (9, 10, 14, 15, 16, 20, 21):
+                put(dc, r, c_, "n/a", F_N).alignment = CTR
+        else:
+            II, PH, PR, KF = cref("II_CAL", cr), cref("PH", cr), cref("PRES", cr), cref("KFRIC", cr)
+            a_ = f"({P['PT_WHP']}+{PH}-{PR})"
+            put(dc, r, 20, f'=IF(AND(ISNUMBER({P["PT_WHP"]}),ISNUMBER({II}),ISNUMBER({KF})),{model_rate(II, KF, a_)},"")', F_N, "#,##0")
+            q1 = P["PT_Q1"]
+            put(dc, r, 21, f'=IF(ISNUMBER({q1}),IF({q1}>0,{KF}*0.25/LOG10({wref("TBG_ROUGH", wr)}/(3.7*{wref("TBG_ID", wr)})+5.74/({cref("RE_NO", cr)}*{q1}/{cref("TEST_RATE", cr)})^0.9)^2/{cref("FDARCY", cr)},{KF}),"")',
+                F_N, "0.00E+00")
+            put(dc, r, 9, f'=IF(ISNUMBER({P["PT_K"]}),{model_rate(II, P["PT_K"], a_)},"")', F_CALC, "#,##0")
+            put(dc, r, 10, f'=IF(ISNUMBER({P["PT_NATIVE"]}),{P["PT_WHP"]}+{PH}-{P["PT_K"]}*{P["PT_NATIVE"]}^2,"")', F_CALC, "#,##0")
+            put(dc, r, 14, f'=IF(AND(ISNUMBER({P["PT_RATE"]}),ISNUMBER({P["PT_NATIVE"]})),{P["PT_NATIVE"]}/{P["PT_RATE"]}-1,"")', F_CALC, PCT)
+            put(dc, r, 15, f'=IF(AND(ISNUMBER({P["PT_EPR"]}),ISNUMBER({P["PT_NATIVE"]})),IF({P["PT_NATIVE"]}>0,{P["PT_PR_RATE"]}/{P["PT_NATIVE"]}-1,""),"")', F_CALC, PCT)
+            put(dc, r, 16, f'=IF(AND(ISNUMBER({P["PT_EPR"]}),ISNUMBER({P["PT_NPWF"]}),ISNUMBER({P["PT_PR_BHP"]})),{P["PT_PR_BHP"]}-{P["PT_NPWF"]},"")', F_CALC, "+0;-0;0")
+        for c_, fm in ((11, rf), (12, "#,##0"), (18, None), (19, "0.0")):
+            put(dc, r, c_, None, F_LINK, fm)
+        state = (f'IF(NOT(ISNUMBER({P["PT_RATE"]})),"NO DATA",IF({P["PT_RUN"]}="","NOT RUN",'
+                 f'IF(OR({sg}<>{now},ABS(N({P["PT_USED"]})-N({P["PT_WHP"]}))>0.001),"STALE",IF({P["PT_RUN"]}<>"OK","FAILED",')
+        good = f'AND(ISNUMBER({P["PT_RATE"]}),{P["PT_RUN"]}="OK",{sg}={now},ABS(N({P["PT_USED"]})-N({P["PT_WHP"]}))<=0.001,ISNUMBER({P["PT_PR_RATE"]}))'
+        put(dc, r, 13, f'=IF({good},{P["PT_PR_RATE"]}/{P["PT_RATE"]}-1,"")', F_CALC, PCT)
+        lim = "$B$8"
+        e_, n_, x_ = (f"ABS(N({P[z]}))<={lim}" for z in ("PT_EPR", "PT_ENAT", "PT_EPN"))
+        verdict = f'IF({e_},"MATCH","PROSPER OFF")' if gas else \
+            f'IF(AND({e_},{n_}),"MATCH",IF({e_},"CHECK NATIVE",IF({n_},"CHECK PROSPER",IF({x_},"WELL CHANGED?","BOTH OFF"))))'
+        put(dc, r, 17, f"={state}{verdict}))))", F_CALC).alignment = CTR
+        # helpers for the well row: only windows outside the calibration window count
+        ind = f'AND(ISNUMBER({P["PT_EPR"]}),{P["PT_INCAL"]}="no")'
+        put(dc, r, 22, f'=IF({ind},ABS({P["PT_EPR"]}),"")', F_N, "0.0%")
+        put(dc, r, 23, f'=IF({ind},IF(ISNUMBER({P["PT_ENAT"]}),ABS({P["PT_ENAT"]}),""),"")', F_N, "0.0%")
+        put(dc, r, 24, f'=IF({ind},{P["PT_WHP"]},"")', F_N, "0.0")
+        if k == NC - 1:
+            for c_ in range(1, DW + 1):
+                dc.cell(r, c_).border = Border(bottom=Side(style="thin", color="9FB0C6"))
+    R_ = lambda key: f"{PC[key]}{p0}:{PC[key]}{p1}"
+    D_ = {a: f"{b}{v}" for a, b in DC.items()}
+    cnt = f"COUNT({R_('PT_A1')})"
+    put(dc, v, 1, f"={wref('WELL', wr)}", F_LINK)
+    put(dc, v, 2, f'=IF(COUNTIF({R_("PT_MEANS")},"STALE")>0,"STALE",IF({cnt}=0,IF(COUNTIF({R_("PT_MEANS")},"FAILED")>0,"FAILED",IF(COUNTIF({R_("PT_RUN")},"OK")>0,"NO TEST","NOT RUN")),'
+                  f'IF(MAX({R_("PT_A1")})<=$B$8,"HOLDS",COUNTIF({R_("PT_A1")},">"&$B$8)&" OF "&{cnt}&" OFF")))', F_B).alignment = CTR
+    put(dc, v, 3, "n/a" if gas else (f'=IF({D_["DC_PI"]}="","",IF(AND({cref("PI_STATE", cr)}="CURRENT",ISNUMBER({cref("CAL_PI", cr)})),'
+                                     f'IF(ABS({D_["DC_PI"]}/{cref("CAL_PI", cr)}-1)<0.001,"YES","NO"),"NO"))'), F_N if gas else F_CALC).alignment = CTR
+    put(dc, v, 4, f"={cnt}", F_CALC, "0").alignment = CTR
+    put(dc, v, 5, f'=IF({cnt}>0,AVERAGE({R_("PT_A1")}),"")', F_CALC, "0.0%")
+    put(dc, v, 6, f'=IF({cnt}>0,MAX({R_("PT_A1")}),"")', F_CALC, "0.0%")
+    put(dc, v, 7, f'=IF(COUNT({R_("PT_A2")})>0,AVERAGE({R_("PT_A2")}),"")', F_CALC, "0.0%")
+    put(dc, v, 8, f'=IF(COUNT({R_("PT_EPN")})>0,AVERAGE({R_("PT_EPN")}),"")', F_CALC, PCT)
+    put(dc, v, 9, f'=IF(COUNT({R_("PT_DBHP")})>0,AVERAGE({R_("PT_DBHP")}),"")', F_CALC, "+0;-0;0")
+    put(dc, v, 10, f'=IF({cnt}>0,MAX({R_("PT_A3")})-MIN({R_("PT_A3")}),"")', F_CALC, "0")
+    for k in range(NC):
+        put(dc, v, 11 + k, f"={PC['PT_EPR']}{p0 + k}", F_CALC, PCT)
+    put(dc, v, 17, None, F_LINK, "0.000")
+    put(dc, v, 18, None, F_LINK)
+    put(dc, v, 19, None, F_LINK, "dd-mmm-yyyy hh:mm")
+    put(dc, v, 20, None, F_N).alignment = Alignment(horizontal="fill")
+    put(dc, v, 21, f'={cref("CAL_SIG_NOW", cr)}&"|PI="&{cref("PI_PUSH", cr)}&"|"&{cref("PI_STATE", cr)}', F_N).alignment = Alignment(horizontal="fill")
+    dc.row_dimensions[v].height = 18
+VL, QL = V0 + len(wells) - 1, Q0 + len(wells) * NC - 1
+note(dc, f"A{VL + 1}", "HOLDS = PROSPER is within the limit in every window. An IWHP range of only a few psi tests the model over time, not over pressure: pick windows with different IWHP if you have them.")
+note(dc, f"A{QL + 1}", "WELL CHANGED? = PROSPER and the native model agree with each other but not with the measurement, so injectivity or reservoir pressure was probably different then. "
+                       "CHECK PROSPER / CHECK NATIVE = only that model is off.")
+for v_, st_ in (("HOLDS", GOOD), ("STALE", SERIOUS), ("FAILED", BAD), ("NOT RUN", NEUTRAL), ("NO TEST", NEUTRAL)):
+    chip(dc, f"B{V0}:B{VL}", v_, st_)
+chip_if(dc, f"B{V0}:B{VL}", f'RIGHT(B{V0},3)="OFF"', WARN)
+chip(dc, f"C{V0}:C{VL}", "YES", GOOD)
+chip(dc, f"C{V0}:C{VL}", "NO", WARN)
+for v_, st_ in (("MATCH", GOOD), ("WELL CHANGED?", ("E8EFFD", "1D4ED8")), ("CHECK PROSPER", WARN), ("CHECK NATIVE", WARN), ("PROSPER OFF", WARN), ("BOTH OFF", BAD),
+                ("STALE", SERIOUS), ("FAILED", BAD), ("NOT RUN", NEUTRAL), ("NO DATA", NEUTRAL)):
+    chip(dc, f"Q{Q0}:Q{QL}", v_, st_)
+chip(dc, f"H{Q0}:H{QL}", "YES", WARN)
+chip_if(dc, f"K{V0}:P{VL}", f"AND(ISNUMBER(K{V0}),ABS(N(K{V0}))>$B$8)", WARN)
+# selected well: small table under the windows, with a chart
+put(dc, 10, 1, '="Selected well (Control!C18): "&Control!$C$18', F_B)
+for k in range(NC):
+    hdr(dc, 10, 2 + k, f"={CL(2 + k)}5").number_format = "mmm-yyyy"
+    for r, key in ((11, "PT_RATE"), (12, "PT_NATIVE"), (13, "PT_PR_RATE")):
+        idx = f"INDEX(${PC[key]}${Q0}:${PC[key]}${QL},(MATCH(Control!$C$18,$A${V0}:$A${VL},0)-1)*{NC}+{k + 1})"
+        show = f'INDEX(${PC["PT_EPR"]}${Q0}:${PC["PT_EPR"]}${QL},(MATCH(Control!$C$18,$A${V0}:$A${VL},0)-1)*{NC}+{k + 1})'
+        put(dc, r, 2 + k, f'=IF(ISNUMBER({show if r == 13 else idx}),{idx},"")', F_CALC, "#,##0")
+for r, t in ((11, "Measured"), (12, "Native"), (13, "PROSPER")):
+    put(dc, r, 1, t, F_CALC)
+_c = BarChart()
+_c.type, _c.title, _c.y_axis.title = "col", "Selected well: rate in each window", "Rate (bbl/d)"
+for r, colr in ((11, INK), (12, "F47230"), (13, "257DE0")):
+    s_ = Series(Reference(dc, min_col=2, max_col=1 + NC, min_row=r), title=dc.cell(r, 1).value)
+    s_.graphicalProperties.solidFill = colr
+    s_.graphicalProperties.line.noFill = True
+    _c.series.append(s_)
+_c.set_categories(Reference(dc, min_col=2, max_col=1 + NC, min_row=10))
+_c.gapWidth, _c.height, _c.width = 70, 8.2, 20
+chart_style(_c)
+_c.x_axis.number_format, _c.y_axis.number_format = "mmm-yyyy", "#,##0"
+_c.y_axis.scaling.min = 0                              # bars must start at zero
+_c.roundedCorners = False
+_c.title.overlay = _c.y_axis.title.overlay = _c.legend.overlay = False
+_c.x_axis.delete = _c.y_axis.delete = False
+dc.add_chart(_c, "I4")
+for r in range(V0, VL + 1):
+    for c_ in range(1, DW + 1):
+        al = dc.cell(r, c_).alignment
+        dc.cell(r, c_).alignment = Alignment(horizontal=al.horizontal, vertical="center")
+dc.freeze_panes = "B4"
+finish(dc, 90)
+
 # ================================================================ Prosper_Map
 pm = wb.create_sheet("Prosper_Map")
 band(pm, "Prosper_Map  ·  Excel field ↔ PROSPER OpenServer tag", 10)
@@ -1579,6 +1763,94 @@ for r in range(5, 20):
         pr.cell(r, c_).font = Font(name="Consolas", size=8, color=MUTED)
 finish(pr)
 
+# ================================================================ Calibration_History
+# One row is added at the bottom of the list for every calibration that was started. The macros never change or delete a row.
+ch_ = wb.create_sheet("Calibration_History")
+HCOLS = [("H_TIME", "Time", 18, "dd-mmm-yyyy hh:mm"), ("H_WELL", "Well", 11, None), ("H_MACRO", "Macro", 17, None), ("H_RESULT", "Result", 17, None),
+         ("H_PI", "PI (accepted or best trial)", 12, "0.000"), ("H_CHANGE", "Against previous accepted", 12, "+0.0%;-0.0%;0.0%"),
+         ("H_INPUTS", "Model inputs changed since the previous accepted calibration", 58, None), ("H_BEFORE", "PI before", 12, "0.000"),
+         ("H_NATIVE", "Native II", 12, "0.000"), ("H_FROM", "Test window from", 14, "dd-mmm-yyyy"), ("H_TO", "Test window to", 16, "dd-mmm-yyyy"),
+         ("H_RATE", "Test rate", 11, "#,##0.0"), ("H_WHP", "Test IWHP (psig)", 11, "0.0"), ("H_PRES", "Pres (psig)", 11, "#,##0"),
+         ("H_PR_RATE", "PROSPER rate", 11, "#,##0.0"), ("H_PR_BHP", "PROSPER BHP (psig)", 11, "#,##0"), ("H_ERR", "Rate error", 10, "0.00%"),
+         ("H_ITER", "PROSPER runs", 10, "0"), ("H_SRC", "Inputs from", 10, None), ("H_SAVED", "Saved to .Out?", 10, None),
+         ("H_NOTE", "Message", 60, None), ("H_SIG", "Input signature", 14, None), ("H_MODEL", "Model identity", 14, None)]
+HC = {k: CL(i) for i, (k, *_r) in enumerate(HCOLS, 1)}
+band(ch_, "Calibration history  \u00b7  every calibration, never overwritten", len(HCOLS))
+note(ch_, "A2", "The macros add one row per calibration they start. A PI that changed while 'inputs changed' says none is a change of the well or of its test point; otherwise the inputs explain part of it.")
+for j, (k, h, w, f_) in enumerate(HCOLS, 1):
+    ch_.column_dimensions[CL(j)].width = w
+HS0, HS1 = 6, 5 + len(wells)
+HL_ = HS1 + 4                                          # list: heading, header, key row, data
+HK, HD, HE = HL_ + 2, HL_ + 3, 5000
+heading(ch_, 4, "1.  By well", 1, 11)
+for j, h in enumerate(("Well", "Accepted", "Not accepted", "Latest accepted on", "Latest PI", "Against previous", "Inputs changed at the latest calibration", "First PI",
+                       "Latest against first", "First accepted on", "PI status now"), 1):
+    hdr(ch_, 5, j, h)
+ch_.row_dimensions[5].height = 32
+
+
+def hr(key):
+    return f"${HC[key]}${HD}:${HC[key]}${HE}"
+
+
+for n, w in enumerate(wells):
+    r = HS0 + n
+    acc = f'({hr("H_WELL")}=$A{r})*({hr("H_RESULT")}="ACCEPTED")'
+    last = f"SUMPRODUCT(MAX({acc}*ROW({hr('H_WELL')})))"
+    first = f"SUMPRODUCT(LARGE({acc}*ROW({hr('H_WELL')}),$B{r}))"
+    pick = lambda key, row: f"=IF($B{r}>0,INDEX(${HC[key]}:${HC[key]},{row}),\"\")"
+    put(ch_, r, 1, f"={wref('WELL', WROW[w])}", F_LINK)
+    put(ch_, r, 2, f'=COUNTIFS({hr("H_WELL")},$A{r},{hr("H_RESULT")},"ACCEPTED")', F_CALC, "0").alignment = CTR
+    put(ch_, r, 3, f'=COUNTIF({hr("H_WELL")},$A{r})-B{r}', F_CALC, "0").alignment = CTR
+    put(ch_, r, 4, pick("H_TIME", last), F_CALC, "dd-mmm-yyyy hh:mm")
+    put(ch_, r, 5, pick("H_PI", last), F_B, "0.000")
+    put(ch_, r, 6, f'=IF($B{r}>1,INDEX(${HC["H_CHANGE"]}:${HC["H_CHANGE"]},{last}),"")', F_CALC, "+0.0%;-0.0%;0.0%")
+    put(ch_, r, 7, pick("H_INPUTS", last), F_CALC)
+    put(ch_, r, 8, pick("H_PI", first), F_CALC, "0.000")
+    put(ch_, r, 9, f'=IF($B{r}>1,E{r}/H{r}-1,"")', F_CALC, "+0.0%;-0.0%;0.0%")
+    put(ch_, r, 10, pick("H_TIME", first), F_CALC, "dd-mmm-yyyy")
+    put(ch_, r, 11, f"={cref('PI_STATE', CROW[w])}", F_LINK).alignment = CTR
+for v_, st_ in (("CURRENT", GOOD), ("OUTDATED", WARN), ("NOT CALIBRATED", NEUTRAL)):
+    chip(ch_, f"K{HS0}:K{HS1}", v_, st_)
+# selected well: its latest accepted calibrations in time order, for the chart
+NS = 12
+put(ch_, 5, 13, None)
+heading(ch_, 4, '="Selected well: "&Control!$C$18&" (latest 12)"', 13, 17)
+for j, h in enumerate(("Accepted on", "PI", "Test rate", "Test IWHP", "Pres"), 13):
+    hdr(ch_, 5, j, h)
+_sel = f'({hr("H_WELL")}=Control!$C$18)*({hr("H_RESULT")}="ACCEPTED")'
+_cnt = f'COUNTIFS({hr("H_WELL")},Control!$C$18,{hr("H_RESULT")},"ACCEPTED")'
+for k in range(NS):
+    r = HS0 + k
+    row_ = f"SUMPRODUCT(LARGE({_sel}*ROW({hr('H_WELL')}),MIN({_cnt},{NS})-{k}))"
+    for j, (key, fm) in enumerate((("H_TIME", "dd-mmm-yyyy"), ("H_PI", "0.000"), ("H_RATE", "#,##0"), ("H_WHP", "0"), ("H_PRES", "#,##0")), 13):
+        put(ch_, r, j, f'=IF({_cnt}>{k},INDEX(${HC[key]}:${HC[key]},{row_}),"")', F_CALC, fm)
+bar_chart(ch_, "Accepted PI of the selected well", "S4", Reference(ch_, min_col=13, min_row=HS0, max_row=HS0 + NS - 1),
+          [(Reference(ch_, min_col=14, min_row=5, max_row=HS0 + NS - 1), "257DE0")], "PI (STB/d/psi)", "0", w=18, h=8, zero=True)
+heading(ch_, HL_, "2.  All calibrations (newest at the bottom)", 1, len(HCOLS))
+for j, (k, h, w, f_) in enumerate(HCOLS, 1):
+    hdr(ch_, HL_ + 1, j, h)
+    c = ch_.cell(HK, j, k)
+    c.font, c.fill, c.alignment = F_KEY, FILL_KEY, Alignment(horizontal="center")
+    for r in range(HD, HD + 400):                      # formats ready for the macro; it copies them further down when needed
+        c = ch_.cell(r, j)
+        c.font = F_N if k in ("H_NOTE", "H_SIG", "H_MODEL") else F_CALC
+        if f_:
+            c.number_format = f_
+        c.alignment = Alignment(horizontal="fill" if k in ("H_NOTE", "H_SIG", "H_MODEL") else "center" if k in ("H_RESULT", "H_SRC", "H_SAVED", "H_ITER") else None)
+ch_.row_dimensions[HL_ + 1].height = 44
+# names of the parts of Calibration!CAL_SIG_NOW, in the same order; "-" = not a model input (test point, shown in its own columns)
+_nm = {"PRES": "Reservoir pressure", "TRES": "Reservoir temperature", "WHT": "Injection temperature", "WC": "Water cut", "MD_PERF": "Mid-perf MD", "TVD_PERF": "Mid-perf TVD",
+       "TBG_MD": "Tubing depth", "TBG_ID": "Tubing ID", "TBG_ROUGH": "Roughness", "SAL_PPM": "Salinity", "GAS_SG": "Gas gravity", "H2S": "H2S", "CO2": "CO2"}
+ch_.cell(HL_, 21, "Parts of the input signature (read by the macro)").font = F_N
+c = ch_.cell(HL_, 22, "|".join([_nm.get(k, "-") for k in SIG_KEYS] + ["-", "-", ".Out file", "Input source"]))
+c.font, c.alignment = F_N, Alignment(horizontal="fill")
+_rng = f"D{HD}:D{HE}"
+for v_, st_ in (("ACCEPTED", GOOD), ("NOT CONVERGED", WARN), ("NOT ACCEPTED", WARN), ("FAILED", BAD)):
+    chip(ch_, _rng, v_, st_)
+chip(ch_, f"T{HD}:T{HE}", "YES", GOOD)
+finish(ch_, 90)
+
 # ================================================================ Prosper_Readback
 rb = wb.create_sheet("Prosper_Readback")
 CHK = [("PRES", "Reservoir pressure", "ALL"), ("TRES", "Reservoir temp", "ALL"), ("WC", "Water cut", "WATER"), ("SAL", "Salinity", "WATER"),
@@ -1645,7 +1917,7 @@ for f_, st_ in (('F4="OK"', (None, "146C2E")), ('LEFT(F4,5)="WARN:"', WARN), ('F
                                                            font=Font(name=FONT, color=st_[1], bold=st_[0] is not None)))
 finish(lg)
 # analysis sheets directly after Calibration: summary, comparison, what-if, sensitivity, plot
-for nm in ("Well_Summary", "Comparison", "What_If"):
+for nm in ("Well_Summary", "Comparison", "What_If", "Date_Check"):
     wb.move_sheet(nm, wb.sheetnames.index("Sensitivity") - wb.sheetnames.index(nm))
 wb.calculation.fullCalcOnLoad = True
 wb.save(OUT)

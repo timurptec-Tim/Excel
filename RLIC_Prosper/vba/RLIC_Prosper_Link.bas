@@ -1,7 +1,7 @@
 Attribute VB_Name = "RLIC_Prosper_Link"
 '==============================================================================
 ' RLIC injector well model  -  Excel <-> PROSPER link via Petex OpenServer
-' Version V3 (second audit corrections, 22-Dec-2026)
+' Version V4 (PROSPER at other dates, calibration history, 27-Dec-2026)
 '
 ' Import into RLIC_Prosper_Well_Model (saved as .xlsm):
 '   Alt+F11 > File > Import File > RLIC_Prosper_Link.bas, then run InstallButtons.
@@ -21,6 +21,8 @@ Attribute VB_Name = "RLIC_Prosper_Link"
 '   CalibratePI             - tunes the PI tag until the PROSPER rate = test rate
 '   PushCalibrateAll        - PushInputs + CalibratePI in one pass per well
 '   WHPSensitivity          - runs PROSPER at the IWHP cases on Sensitivity!J2:N2
+'   RunOtherDates           - runs PROSPER with the calibrated PI at the measured IWHP of
+'                             every window on Date_Check (never saves)
 '   ImportStatusData        - loads an RLIC status workbook into Daily_Monitor (extends the dates)
 '   ExtendDateRange         - adds empty days to Daily_Monitor / Plot up to today
 '
@@ -36,6 +38,8 @@ Attribute VB_Name = "RLIC_Prosper_Link"
 '     the input source (EXCEL / FILE) and the model identity (.Out file, its time
 '     stamp, Prosper_Map fingerprint). At the start of every macro a calibration
 '     whose .Out file or tags changed is marked INVALID (PI_STATE = OUTDATED).
+'   * Every calibration that was started adds one row to Calibration_History.
+'     Rows are never changed or deleted by the macros.
 ' Every time a .Out file is opened, the Excel inputs of APPROVED wells are re-pushed
 ' when Control!C21 = Y, so unsaved pushes are never lost when the next macro
 ' reopens the file.
@@ -60,6 +64,11 @@ Private Const SH_LOG As String = "Log"
 Private Const SH_DM As String = "Daily_Monitor"
 Private Const SH_SENS As String = "Sensitivity"
 Private Const SH_PLOT As String = "Plot"
+Private Const SH_DATES As String = "Date_Check"
+Private Const SH_HIST As String = "Calibration_History"
+Private gCalOutcome As String              ' outcome of the last calibration ("" = not started)
+Private gCalPi As Double                   ' its accepted or best trial PI
+Private gCalBefore As Double               ' PI in PROSPER memory before it
 Private gInputsNote As String              ' which inputs the last prepared well used
 
 Private Const MAP_FIRST As Long = 6
@@ -1128,6 +1137,7 @@ Private Function CalibrateOne(ByVal well As String) As String
     Dim note As String
 
     note = " [" & gInputsNote & "]"
+    gCalOutcome = "": gCalPi = 0: gCalBefore = 0
     wtype = WellType(well)
     piTag = MapTag(Ctl(12), "PUSH", wtype)
     rateTag = MapTag(Ctl(13), "RESULT", wtype)
@@ -1228,18 +1238,23 @@ Private Function CalibrateOne(ByVal well As String) As String
             SetField SH_RES, "CAL_SIG", well, CalSigUsed(well)
             SetField SH_RES, "CAL_MODEL", well, ModelId(well, MapPrint())
             SetField SH_RES, "CAL_CHECK", well, "OK"
+            gCalOutcome = "ACCEPTED": gCalPi = xBest: gCalBefore = piOrig
             CalibrateOne = msg & note
             Exit Function
         End If
         msg = CalFail(well, "PI converged at " & Format$(xBest, "0.000") & " (trial) but required results (rate / BHP) " & _
                       "were not read as numbers - calibration NOT accepted, nothing recorded or saved.")
+        gCalOutcome = "NOT ACCEPTED"
         GoTo restore
     End If
     SetField SH_RES, "ITER", well, it
     SetField SH_RES, "ERR", well, fBest
     msg = CalFail(well, "NOT converged after " & it & " runs (best PI " & Format$(xBest, "0.000") & _
                   ", rate error " & Format$(fBest, "0.0%") & "). Check that the test rate is reachable at the test IWHP.")
+    gCalOutcome = "NOT CONVERGED"
 restore:
+    If Len(gCalOutcome) = 0 Then gCalOutcome = "FAILED"
+    gCalPi = xBest: gCalBefore = piOrig
     ' Undo the trial PI in PROSPER memory and read it back. The .Out file is never
     ' saved on this path, so it keeps the PI it had when it was opened (PI_FILE).
     ' Memory goes back to its pre-calibration state (after any push), not to PI_FILE,
@@ -1283,6 +1298,163 @@ Private Function CalSigUsed(ByVal well As String) As String
     CalSigUsed = sig & "|SRC=" & IIf(gInputsNote = "Excel inputs pushed", "EXCEL", "FILE")
 End Function
 
+'------------------------------------------------------------------------------
+' Sheets whose columns are found by a grey key row (Date_Check, Calibration_History)
+'------------------------------------------------------------------------------
+' Row whose column A holds key (searched in the first 400 rows). 0 = not found.
+Private Function KeyRowOf(ByVal ws As Worksheet, ByVal key As String) As Long
+    Dim r As Long
+    For r = 1 To 400
+        If SafeStr(ws.Cells(r, 1).Value) = key Then
+            KeyRowOf = r
+            Exit Function
+        End If
+    Next r
+End Function
+
+Private Function ColOf(ByVal ws As Worksheet, ByVal kr As Long, ByVal key As String) As Long
+    Dim c As Long
+    For c = 1 To 60
+        If SafeStr(ws.Cells(kr, c).Value) = key Then
+            ColOf = c
+            Exit Function
+        End If
+    Next c
+    Err.Raise vbObjectError + 513, , "Column " & key & " not found on sheet " & ws.Name
+End Function
+
+' Adds one row to Calibration_History for the calibration that just ran.
+Private Sub AddHistory(ByVal well As String, ByVal macro As String, ByVal msg As String)
+    Dim ws As Worksheet, kr As Long, r As Long, p As Long, c As Long, ok As Boolean, sig As String, model As String
+    Dim cW As Long, cR As Long, v As Variant
+    If Len(gCalOutcome) = 0 Then Exit Sub               ' nothing was started (skipped, no test point, ...)
+    If Not SheetExists(SH_HIST) Then
+        LogLine well, "HISTORY", SH_HIST, "", "WARN: sheet not found - calibration not added to the history"
+        Exit Sub
+    End If
+    Set ws = ThisWorkbook.Worksheets(SH_HIST)
+    kr = KeyRowOf(ws, "H_TIME")
+    If kr = 0 Then
+        LogLine well, "HISTORY", SH_HIST, "", "WARN: key row H_TIME not found - calibration not added to the history"
+        Exit Sub
+    End If
+    r = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row + 1
+    If r <= kr Then r = kr + 1
+    If r > kr + 1 Then
+        For c = 1 To 60                                 ' same number formats below the prepared rows
+            If SafeStr(ws.Cells(kr, c).Value) = "" Then Exit For
+            ws.Cells(r, c).NumberFormat = ws.Cells(kr + 1, c).NumberFormat
+        Next c
+    End If
+    cW = ColOf(ws, kr, "H_WELL")
+    cR = ColOf(ws, kr, "H_RESULT")
+    For p = r - 1 To kr + 1 Step -1                     ' previous accepted calibration of this well
+        If SafeStr(ws.Cells(p, cW).Value) = well And SafeStr(ws.Cells(p, cR).Value) = "ACCEPTED" Then Exit For
+    Next p
+    If p <= kr Then p = 0
+    sig = CalSigUsed(well)
+    model = ModelId(well, MapPrint())
+    ws.Cells(r, ColOf(ws, kr, "H_TIME")).Value = Now
+    ws.Cells(r, cW).Value = well
+    ws.Cells(r, ColOf(ws, kr, "H_MACRO")).Value = macro
+    ws.Cells(r, cR).Value = gCalOutcome
+    If gCalPi > 0 Then ws.Cells(r, ColOf(ws, kr, "H_PI")).Value = gCalPi
+    ws.Cells(r, ColOf(ws, kr, "H_BEFORE")).Value = gCalBefore
+    HistCopy ws, kr, r, "H_NATIVE", SH_CAL, "II_CAL", well
+    HistCopy ws, kr, r, "H_FROM", SH_WELLS, "CAL_START", well
+    HistCopy ws, kr, r, "H_TO", SH_WELLS, "CAL_END", well
+    HistCopy ws, kr, r, "H_RATE", SH_CAL, "TEST_RATE", well
+    HistCopy ws, kr, r, "H_WHP", SH_CAL, "TEST_WHP", well
+    HistCopy ws, kr, r, "H_ERR", SH_RES, "ERR", well
+    HistCopy ws, kr, r, "H_ITER", SH_RES, "ITER", well
+    ' Reservoir pressure and results only when they belong to this calibration
+    If gInputsNote = "Excel inputs pushed" Then HistCopy ws, kr, r, "H_PRES", SH_WELLS, "PRES", well
+    If gCalOutcome = "ACCEPTED" Then
+        HistCopy ws, kr, r, "H_PR_RATE", SH_RES, "PR_RATE", well
+        HistCopy ws, kr, r, "H_PR_BHP", SH_RES, "PR_BHP", well
+        If p = 0 Then
+            ws.Cells(r, ColOf(ws, kr, "H_INPUTS")).Value = "first accepted calibration"
+        Else
+            v = ws.Cells(p, ColOf(ws, kr, "H_PI")).Value
+            If IsNum(v) Then
+                If v > 0 Then ws.Cells(r, ColOf(ws, kr, "H_CHANGE")).Value = gCalPi / v - 1
+            End If
+            ws.Cells(r, ColOf(ws, kr, "H_INPUTS")).Value = InputChanges(SafeStr(ws.Cells(kr - 2, ColOf(ws, kr, "H_SIG")).Value), _
+                    SafeStr(ws.Cells(p, ColOf(ws, kr, "H_SIG")).Value), sig, SafeStr(ws.Cells(p, ColOf(ws, kr, "H_MODEL")).Value), model)
+        End If
+    End If
+    ws.Cells(r, ColOf(ws, kr, "H_SRC")).Value = IIf(gInputsNote = "Excel inputs pushed", "EXCEL", ".Out file")
+    ws.Cells(r, ColOf(ws, kr, "H_SAVED")).Value = IIf(InStr(1, msg, "; saved (") > 0, "YES", "no")
+    ws.Cells(r, ColOf(ws, kr, "H_NOTE")).Value = msg
+    ws.Cells(r, ColOf(ws, kr, "H_SIG")).Value = sig
+    ws.Cells(r, ColOf(ws, kr, "H_MODEL")).Value = model
+    gCalOutcome = ""
+End Sub
+
+Private Sub HistCopy(ByVal ws As Worksheet, ByVal kr As Long, ByVal r As Long, ByVal hKey As String, _
+                     ByVal sh As String, ByVal key As String, ByVal well As String)
+    Dim v As Variant, ok As Boolean
+    v = GetField(sh, key, well, ok, True)
+    If ok Then ws.Cells(r, ColOf(ws, kr, hKey)).Value = v
+End Sub
+
+' "Reservoir pressure 1900 -> 1950; Tubing ID 3.958 -> 3.5" between two input signatures.
+' names lists the parts of the signature in order; "-" = not a model input.
+' When both calibrations ran on the .Out file's own inputs, the Excel inputs played no part:
+' only the file itself is compared.
+Private Function InputChanges(ByVal names As String, ByVal sigWas As String, ByVal sigNow As String, _
+                              ByVal modelWas As String, ByVal modelNow As String) As String
+    Dim nm As Variant, a As Variant, b As Variant, i As Long, t As String, ma As Variant, mb As Variant, bothFile As Boolean
+    nm = Split(names, "|")
+    a = Split(sigWas, "|")
+    b = Split(sigNow, "|")
+    If UBound(nm) < 1 Or UBound(a) <> UBound(nm) Or UBound(b) <> UBound(nm) Then
+        InputChanges = "not comparable (input list changed)"
+        Exit Function
+    End If
+    bothFile = (a(UBound(a)) = "SRC=FILE" And b(UBound(b)) = "SRC=FILE")
+    For i = 0 To UBound(nm)
+        If nm(i) <> "-" And a(i) <> b(i) And (Not bothFile Or Left$(a(i), 5) = "FILE=") Then
+            If Len(t) > 0 Then t = t & "; "
+            t = t & nm(i) & " " & SigPart(CStr(a(i))) & " -> " & SigPart(CStr(b(i)))
+        End If
+    Next i
+    ma = Split(modelWas, "|")
+    mb = Split(modelNow, "|")
+    If UBound(ma) >= 2 And UBound(mb) >= 2 Then
+        If bothFile And ma(0) = mb(0) And ma(1) <> mb(1) Then t = t & IIf(Len(t) > 0, "; ", "") & ".Out file edited outside the macros"
+        If ma(2) <> mb(2) Then t = t & IIf(Len(t) > 0, "; ", "") & "Prosper_Map tags changed"
+    End If
+    If Len(t) = 0 Then t = "none"
+    InputChanges = t
+End Function
+
+Private Function SigPart(ByVal s As String) As String
+    If Left$(s, 5) = "FILE=" Then
+        SigPart = FileNameOf(Mid$(s, 6))
+    ElseIf Left$(s, 4) = "SRC=" Then
+        SigPart = Mid$(s, 5)
+    ElseIf Len(s) = 0 Then
+        SigPart = "(blank)"
+    Else
+        SigPart = s
+    End If
+End Function
+
+' Puts the valid calibrated PI back into PROSPER memory. A calibration that was not saved
+' (well not APPROVED, or Control!C10 = N) is lost when the .Out file is reopened, so a run
+' that should test the calibrated model has to set it again. Nothing is saved.
+' True when there is nothing to set or the PI was set.
+Private Function UseCalibratedPI(ByVal well As String) As Boolean
+    Dim tag As String, v As Variant, ok As Boolean
+    UseCalibratedPI = True
+    tag = MapTag(Ctl(12), "PUSH", WellType(well))
+    If Len(tag) = 0 Then Exit Function
+    If SafeStr(GetField(SH_CAL, "PI_STATE", well, ok, True)) <> "CURRENT" Then Exit Function
+    v = GetField(SH_CAL, "CAL_PI", well, ok, True)
+    If ok And IsNum(v) Then UseCalibratedPI = DoSet(tag, v, well)
+End Function
+
 Private Function Clamp(ByVal x As Double, ByVal ref As Double) As Double
     If x < ref / 10 Then x = ref / 10
     If x > ref * 10 Then x = ref * 10
@@ -1296,7 +1468,7 @@ End Function
 
 Public Sub CalibratePI()
     Const T As String = "Calibrate PI"
-    Dim w As Variant
+    Dim w As Variant, msg As String
     If Not StartMacro(T) Then Exit Sub
     On Error GoTo fail
     If Connect() Then
@@ -1305,7 +1477,9 @@ Public Sub CalibratePI()
             SetStatus T & ": " & w
             ClearRunResults CStr(w)
             If PrepareWell(CStr(w)) Then
-                WriteResult CStr(w), "CALIBRATE", CalibrateOne(CStr(w))
+                msg = CalibrateOne(CStr(w))
+                WriteResult CStr(w), "CALIBRATE", msg
+                AddHistory CStr(w), "Calibrate PI", msg
             Else
                 WriteResult CStr(w), "CALIBRATE", PrepFailMsg()
             End If
@@ -1321,7 +1495,7 @@ End Sub
 
 Public Sub PushCalibrateAll()
     Const T As String = "Push + calibrate"
-    Dim w As Variant
+    Dim w As Variant, msg As String
     If Not StartMacro(T) Then Exit Sub
     On Error GoTo fail
     If Connect() Then
@@ -1337,7 +1511,9 @@ Public Sub PushCalibrateAll()
                 ReadFilePI CStr(w)
                 If ApplyMap("PUSH", CStr(w)) Then
                     gInputsNote = "Excel inputs pushed"
-                    WriteResult CStr(w), "PUSH+CALIBRATE", CalibrateOne(CStr(w))
+                    msg = CalibrateOne(CStr(w))
+                    WriteResult CStr(w), "PUSH+CALIBRATE", msg
+                    AddHistory CStr(w), "Push + calibrate", msg
                 Else
                     LogLine CStr(w), "PUSH", "", "", "Required inputs could not be pushed - calibration not started"
                     WriteResult CStr(w), "PUSH+CALIBRATE", "Stopped: required inputs could not be pushed - " & _
@@ -1392,6 +1568,9 @@ Public Sub WHPSensitivity()
         If Not PrepareWell(well) Then
             LogLine well, "SENS", "", "", PrepFailMsg()
             ws.Cells(hdrRow - 1, 10).Value = "FAILED (0/5): " & PrepFailMsg()
+        ElseIf Not UseCalibratedPI(well) Then
+            LogLine well, "SENS", "", "", "Calibrated PI could not be set - sensitivity stopped"
+            ws.Cells(hdrRow - 1, 10).Value = "FAILED (0/5): calibrated PI could not be set - see Log"
         ElseIf Not ApplyMap("RUN", well, "IWHP") Then
             LogLine well, "SENS", "", "", "Run conditions other than IWHP (e.g. temperature) could not be set - sensitivity stopped"
             ws.Cells(hdrRow - 1, 10).Value = "FAILED (0/5): run conditions (temperature) could not be set - see Log"
@@ -1428,6 +1607,113 @@ Public Sub WHPSensitivity()
     End If
 done:
     EndMacro T & " (" & well & ")"
+    Exit Sub
+fail:
+    RuntimeFail T
+    Resume done
+End Sub
+
+' Runs PROSPER with the calibrated PI held fixed at the measured IWHP of every window on
+' Date_Check, for the wells with RUN = Y. Rate and BHP are written next to the measured and
+' native values; the sheet does the comparison. Nothing is saved.
+Public Sub RunOtherDates()
+    Const T As String = "PROSPER at other dates"
+    Dim ws As Worksheet, w As Variant, well As String, wtype As String, kW As Long, kP As Long, r As Long, wr As Long
+    Dim whpTag As String, rateTag As String, bhpTag As String, piTag As String, stopMsg As String
+    Dim cWell As Long, cRun As Long, cUsed As Long, cQ As Long, cB As Long, cWhp As Long, cRate As Long
+    Dim whp As Variant, q As Double, b As Double, x As Double, ok As Boolean, okB As Boolean, n As Long, nOk As Long, lastR As Long
+    If Not StartMacro(T) Then Exit Sub
+    On Error GoTo fail
+    Set ws = ThisWorkbook.Worksheets(SH_DATES)
+    kW = KeyRowOf(ws, "DC_WELL")
+    kP = KeyRowOf(ws, "PT_WELL")
+    If kW = 0 Or kP = 0 Then
+        LogLine "", "DATES", SH_DATES, "", "Key rows DC_WELL / PT_WELL not found in column A"
+    ElseIf Connect() Then
+        cWell = ColOf(ws, kP, "PT_WELL"): cRun = ColOf(ws, kP, "PT_RUN"): cUsed = ColOf(ws, kP, "PT_USED")
+        cQ = ColOf(ws, kP, "PT_PR_RATE"): cB = ColOf(ws, kP, "PT_PR_BHP")
+        cWhp = ColOf(ws, kP, "PT_WHP"): cRate = ColOf(ws, kP, "PT_RATE")
+        lastR = kP
+        Do While Len(SafeStr(ws.Cells(lastR + 1, ColOf(ws, kP, "PT_NO")).Value)) > 0
+            lastR = lastR + 1
+        Loop
+        For Each w In RunWells()
+            If gAbort Then Exit For
+            well = CStr(w)
+            SetStatus T & ": " & well
+            wr = 0
+            For r = kW + 1 To kP - 1
+                If SafeStr(ws.Cells(r, 1).Value) = well Then
+                    wr = r
+                    Exit For
+                End If
+            Next r
+            If wr = 0 Then
+                LogLine well, "DATES", SH_DATES, "", "WARN: well not on Date_Check - skipped"
+            Else
+                ' clear the last run of this well; the signature ties the new one to the model as it is now
+                ws.Cells(wr, ColOf(ws, kW, "DC_PI")).ClearContents
+                ws.Cells(wr, ColOf(ws, kW, "DC_NOTE")).Value = "running"
+                ws.Cells(wr, ColOf(ws, kW, "DC_TIME")).Value = Now
+                ws.Cells(wr, ColOf(ws, kW, "DC_SIG")).Value = SafeStr(ws.Cells(wr, ColOf(ws, kW, "DC_SIGNOW")).Value)
+                n = 0: nOk = 0: stopMsg = ""
+                wtype = WellType(well)
+                whpTag = MapTag("IWHP", "RUN", wtype)
+                rateTag = MapTag("RATE", "RESULT", wtype)
+                bhpTag = MapTag("BHP", "RESULT", wtype)
+                piTag = MapTag(Ctl(12), "PUSH", wtype)
+                If Len(whpTag) = 0 Or Len(rateTag) = 0 Then
+                    stopMsg = "no active IWHP (RUN) or RATE (RESULT) tag in Prosper_Map"
+                ElseIf Not PrepareWell(well) Then
+                    stopMsg = PrepFailMsg()
+                ElseIf Not UseCalibratedPI(well) Then
+                    stopMsg = "calibrated PI could not be set"
+                ElseIf Not ApplyMap("RUN", well, "IWHP") Then
+                    stopMsg = "run conditions other than IWHP (temperature) could not be set"
+                ElseIf Len(piTag) > 0 Then
+                    x = DoGetNum(piTag, well, ok)
+                    If ok Then ws.Cells(wr, ColOf(ws, kW, "DC_PI")).Value = x
+                End If
+                If Len(stopMsg) > 0 Then LogLine well, "DATES", "", "", "Stopped: " & stopMsg
+                For r = kP + 1 To lastR
+                    If SafeStr(ws.Cells(r, cWell).Value) = well Then
+                        ws.Cells(r, cQ).ClearContents
+                        ws.Cells(r, cB).ClearContents
+                        ws.Cells(r, cRun).ClearContents
+                        ws.Cells(r, cUsed).ClearContents
+                        whp = ws.Cells(r, cWhp).Value
+                        If IsNum(whp) And IsNum(ws.Cells(r, cRate).Value) Then
+                            n = n + 1
+                            ws.Cells(r, cUsed).Value = whp
+                            ws.Cells(r, cRun).Value = "FAILED"
+                            If Len(stopMsg) = 0 And Not gAbort Then
+                                If DoSet(whpTag, whp, well) Then
+                                    If RunCalc(well) Then
+                                        q = DoGetNum(rateTag, well, ok)
+                                        okB = True
+                                        If Len(bhpTag) > 0 Then b = DoGetNum(bhpTag, well, okB)
+                                        If ok And okB Then
+                                            ws.Cells(r, cQ).Value = q
+                                            If Len(bhpTag) > 0 Then ws.Cells(r, cB).Value = b
+                                            ws.Cells(r, cRun).Value = "OK"
+                                            nOk = nOk + 1
+                                        End If
+                                    End If
+                                End If
+                            End If
+                        End If
+                    End If
+                Next r
+                If Len(stopMsg) > 0 Then
+                    ws.Cells(wr, ColOf(ws, kW, "DC_NOTE")).Value = "Stopped: " & stopMsg
+                Else
+                    ws.Cells(wr, ColOf(ws, kW, "DC_NOTE")).Value = nOk & " of " & n & " windows run"
+                End If
+            End If
+        Next w
+    End If
+done:
+    EndMacro T
     Exit Sub
 fail:
     RuntimeFail T
@@ -1825,13 +2111,13 @@ Public Sub InstallButtons()
     Next i
     On Error GoTo 0
     macroNames = Array("CreateFilesFromTemplate", "PushInputs", "PullInputs", "RunAtTestIWHP", _
-                       "CalibratePI", "PushCalibrateAll", "WHPSensitivity", "ImportStatusData", "ExtendDateRange")
+                       "CalibratePI", "PushCalibrateAll", "WHPSensitivity", "RunOtherDates", "ImportStatusData", "ExtendDateRange")
     caps = Array("1   Create files from template", "2   Push inputs  (APPROVED wells)", _
                  "3   Pull inputs  (PROSPER -> Readback)", "4   Run at test IWHP", _
                  "5   Calibrate PI to test rate", "Push + calibrate  (APPROVED, Run = Y)", _
-                 "WHP sensitivity  (selected well)", "Import status data", "Extend date range to today")
+                 "WHP sensitivity  (selected well)", "PROSPER at other dates  (Run = Y)", "Import status data", "Extend date range to today")
     colors = Array(RGB(23, 55, 94), RGB(23, 55, 94), RGB(23, 55, 94), RGB(23, 55, 94), RGB(23, 55, 94), _
-                   RGB(15, 118, 110), RGB(124, 58, 237), RGB(71, 85, 105), RGB(71, 85, 105))
+                   RGB(15, 118, 110), RGB(124, 58, 237), RGB(124, 58, 237), RGB(71, 85, 105), RGB(71, 85, 105))
     L = ws.Range("F4").Left
     T = ws.Range("F4").Top
     For i = LBound(macroNames) To UBound(macroNames)
@@ -1856,5 +2142,5 @@ Public Sub InstallButtons()
             .MarginLeft = 12
         End With
     Next i
-    MsgBox "Buttons installed on the Control sheet (RLIC PROSPER link V3).", vbInformation
+    MsgBox "Buttons installed on the Control sheet (RLIC PROSPER link V4).", vbInformation
 End Sub

@@ -1,4 +1,4 @@
-# RLIC injector well model: Excel ↔ PROSPER (OpenServer), V3
+# RLIC injector well model: Excel ↔ PROSPER (OpenServer), V4
 
 V3 is the corrected standalone baseline, built before any HTML integration. V2 fixed the first audit (BUG-01 to BUG-20). V3 fixes the second audit (V2-01 to V2-09), which includes the RLIC choke-based day rules. See [What changed in V3](#what-changed-in-v3) and [What changed in V2](#what-changed-in-v2).
 
@@ -9,7 +9,7 @@ V3 is the corrected standalone baseline, built before any HTML integration. V2 f
 | `tools/build_workbook.py` | Regenerates the workbook from a status file: `python tools/build_workbook.py data/RLIC_status_3y.xlsx RLIC_Prosper_Well_Model.xlsx` |
 | `tools/add_cached_values.py` | Run after the build: `python tools/add_cached_values.py RLIC_Prosper_Well_Model.xlsx`. LibreOffice (headless) calculates a copy of the workbook, and the results are stored in the formula cells. Protected View and file previews then show numbers, and Excel still recalculates on open. |
 | `data/RLIC_status_3y.xlsx` | Source status data. It is DUMMY synthetic data for 15 wells (13 water injectors and 2 acid-gas injectors), covering 15-Oct-2023 to 14-Oct-2026. |
-| `tests/` | `python3 tests/run_all.py RLIC_Prosper_Well_Model.xlsx vba/RLIC_Prosper_Link.bas /tmp/rlic_test` runs the real VBA in LibreOffice (VBA compatibility mode) against a mock OpenServer object, in four independent parts at the same time. `python3 tests/check_tables.py RLIC_Prosper_Well_Model.xlsx` recalculates Well_Summary, Comparison and What_If in plain Python and compares every number. |
+| `tests/` | `python3 tests/run_all.py RLIC_Prosper_Well_Model.xlsx vba/RLIC_Prosper_Link.bas /tmp/rlic_test` runs the real VBA in LibreOffice (VBA compatibility mode) against a mock OpenServer object, in independent parts at the same time. `python3 tests/check_tables.py RLIC_Prosper_Well_Model.xlsx` recalculates Well_Summary, Comparison, What_If and the measured and native side of Date_Check in plain Python and compares every number. |
 
 ## Set-up (Windows, Excel desktop, PROSPER with an OpenServer licence)
 1. Open the workbook and save it as `.xlsm`.
@@ -26,7 +26,7 @@ V3 is the corrected standalone baseline, built before any HTML integration. V2 f
 
 ## Workbook design
 Every sheet uses the same look. It is built by `tools/build_workbook.py` and changes no cell, row or key that the macros read.
-- **Title band:** each sheet opens with a navy band and a one-line note. Tabs are coloured by role: blue = inputs (Control, Wells, Prosper_Map), teal = data and model (Daily_Monitor, Calibration), violet = analysis (Well_Summary, Comparison, What_If, Sensitivity, Plot), slate = macro outputs (Prosper_Results, Prosper_Readback, Log).
+- **Title band:** each sheet opens with a navy band and a one-line note. Tabs are coloured by role: blue = inputs (Control, Wells, Prosper_Map), teal = data and model (Daily_Monitor, Calibration), violet = analysis (Well_Summary, Comparison, What_If, Date_Check, Sensitivity, Plot), slate = macro outputs (Prosper_Results, Calibration_History, Prosper_Readback, Log).
 - **Tables:** light headers with a navy rule, hairline rows, banded rows on the long sheets and no gridlines. Field-key rows are small grey monospace text.
 - **Colour meaning is unchanged:**
   - blue text in a light field = input;
@@ -54,6 +54,20 @@ All are live formulas on the other sheets. They follow the date range when an im
 - Comparison uses one reservoir pressure (Wells!PRES) for all dates, so a real change of reservoir pressure shows up as a change of II.
 - The synthetic data has no relation between daily rate and IWHP. On it, the native model does worse than a constant rate, and years and periods look the same. These tables only mean something with real data.
 - With Control!C20 = Y, `Pull inputs` copies file values to Wells. The three geotherm rows (GEO_*) are compared but never copied, because they share columns with the injection temperature, survey depth and reservoir temperature.
+
+## PROSPER at other dates (Date_Check)
+At its own test point, a calibrated PROSPER model matches by design. This sheet tests it elsewhere. Set up to six date windows (from and to; use the same day twice for a one-day test such as an SRIT) and run `PROSPER at other dates`.
+- For every well with RUN = Y, the macro holds the calibrated PI fixed, sets the measured IWHP of each window and reads rate and BHP. It never saves.
+- The sheet compares PROSPER, the native model and the measured rate. A window that overlaps the well's calibration window is run but not counted.
+- **MATCH** = both models are within the limit (5 %, assumed). **WELL CHANGED?** = the two models agree with each other but not with the measurement, so injectivity or reservoir pressure was probably different then. **CHECK PROSPER** or **CHECK NATIVE** = only that model is off. **BOTH OFF** = the models disagree with each other and with the measurement.
+- By well: **HOLDS**, `n OF m OFF`, **STALE** (the inputs, PI, `.Out` file or windows changed since the run), **FAILED** or **NOT RUN**. "Calibrated PI used?" says NO when the well has no valid calibration.
+- "IWHP range tested" matters: windows at almost the same IWHP test the model over time, not over pressure.
+
+## Calibration history (Calibration_History)
+`Calibrate PI` and `Push + calibrate` add one row for every calibration they start, including those that did not converge or were not accepted. The macros never change or delete a row. Each row holds the PI, the test point, the PROSPER results, the input source and whether the file was saved.
+- **Model inputs changed since the previous accepted calibration** lists old and new values, for example `Reservoir pressure 1900 -> 1950`. `none` means a PI change comes from the well or its test point.
+- When both calibrations used the `.Out` file's own inputs, only the file is compared.
+- The top table gives the latest and first accepted PI of each well. The chart shows the well selected on Control!C18.
 
 ## Protection rules
 - **Wells!APPROVED** is N by default. Only APPROVED wells are pushed to PROSPER or saved. A well with APPROVED = N runs on the inputs already in its `.Out` file, and its status ends with `[inputs as found in the .Out file (Wells!APPROVED = N)]`.
@@ -120,6 +134,13 @@ All are live formulas on the other sheets. They follow the date range when an im
 - **Extend date range to today:** adds empty days up to today.
 - **Log:** every OpenServer call and its status, marked OK, WARN or error. The sheet trims itself to the newest 20,000 entries once it passes 50,000.
 - **Plot:** shows actual rate against the model rate at the measured IWHP, the injectivity ratio and a Hall plot. Use it to spot loss of injectivity.
+
+## What changed in V4
+| Item | Change |
+|---|---|
+| Date_Check | New sheet and macro `RunOtherDates`. |
+| Calibration_History | New sheet, filled by both calibration macros. |
+| WHP sensitivity | **Fixed:** for a well whose calibration had not been saved (APPROVED = N or Control!C10 = N), the macro reopened the `.Out` file and ran with the old PI, while the sheet reported COMPLETE. It now sets the valid calibrated PI again before running. |
 
 ## What changed in V3
 | Audit item | Fix |
