@@ -109,8 +109,8 @@ setc("Prosper_Map", f"G{mb}", t0)
 s1 = summary("XX-1"); acc = [r for r in hist() if r["H_WELL"] == "XX-1" and r["H_RESULT"] == "ACCEPTED"]
 check("history summary: counts, latest, first and changes", s1[1] == len(acc) == 4 and s1[2] == 2 and s1[4] == acc[-1]["H_PI"] == last_ok[4] and s1[7] == acc[0]["H_PI"] and s1[5] == acc[-1]["H_CHANGE"]
       and s1[6] == acc[-1]["H_INPUTS"] and near(s1[8], acc[-1]["H_PI"] / acc[0]["H_PI"] - 1) and s1[3] == acc[-1]["H_TIME"], s1)
-sel = [r for r in rows("Calibration_History", "M6:Q17") if r[0] != ""]
-check("history: selected well in time order for the chart", [r[1] for r in sel] == [a["H_PI"] for a in acc], sel)
+sel = [r for r in rows("Calibration_History", "M6:R17") if r[0] != ""]
+check("history: selected well in time order for the chart, each calibration its own bar", [r[1] for r in sel] == [a["H_PI"] for a in acc] and [r[5] for r in sel] == ["No. 1", "No. 2", "No. 3", "No. 4"], sel)
 # ---------------------------------------------------------------- temperature not settable
 mw = map_row("RUN", "WHT"); t1 = cell("Prosper_Map", f"G{mw}"); setc("Prosper_Map", f"G{mw}", "PROSPER.BADTAG.Temp")
 run("RunOtherDates")

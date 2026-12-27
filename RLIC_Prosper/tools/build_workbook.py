@@ -1447,7 +1447,7 @@ DW = 24
 band(dc, "Date check  \u00b7  PROSPER against measured and native rate at other dates", DW)
 note(dc, "A2", "The calibrated PI is held fixed and PROSPER runs at the IWHP measured in each window. At the calibration point PROSPER matches by design, "
                "so only windows outside the calibration window count as a test. Run 'PROSPER at other dates'. Nothing is saved.")
-for c_, w in enumerate((24, 17, 13, 13, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 17, 26, 16, 13, 13, 10, 10, 10), 1):
+for c_, w in enumerate((24, 17, 13, 13, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 20, 34, 18, 13, 13, 10, 10, 10), 1):
     dc.column_dimensions[CL(c_)].width = w
 hdr(dc, 4, 1, "Windows to check")
 _m0 = (days[0].replace(day=1) + dt.timedelta(32)).replace(day=1)                 # first full month
@@ -1566,7 +1566,7 @@ for n, w in enumerate(wells):
     for k in range(NC):
         put(dc, v, 11 + k, f"={PC['PT_EPR']}{p0 + k}", F_CALC, PCT)
     put(dc, v, 17, None, F_LINK, "0.000")
-    put(dc, v, 18, None, F_LINK)
+    put(dc, v, 18, None, F_LINK).alignment = Alignment(horizontal="left", indent=1)
     put(dc, v, 19, None, F_LINK, "dd-mmm-yyyy hh:mm")
     put(dc, v, 20, None, F_N).alignment = Alignment(horizontal="fill")
     put(dc, v, 21, f'={cref("CAL_SIG_NOW", cr)}&"|PI="&{cref("PI_PUSH", cr)}&"|"&{cref("PI_STATE", cr)}', F_N).alignment = Alignment(horizontal="fill")
@@ -1602,10 +1602,10 @@ for r, colr in ((11, INK), (12, "F47230"), (13, "257DE0")):
     s_.graphicalProperties.solidFill = colr
     s_.graphicalProperties.line.noFill = True
     _c.series.append(s_)
-_c.set_categories(Reference(dc, min_col=2, max_col=1 + NC, min_row=10))
+_c.set_categories(Reference(dc, min_col=2, max_col=1 + NC, min_row=4))   # "Check 1" ...: text, not dates
 _c.gapWidth, _c.height, _c.width = 70, 8.2, 20
 chart_style(_c)
-_c.x_axis.number_format, _c.y_axis.number_format = "mmm-yyyy", "#,##0"
+_c.y_axis.number_format = "#,##0"
 _c.y_axis.scaling.min = 0                              # bars must start at zero
 _c.roundedCorners = False
 _c.title.overlay = _c.y_axis.title.overlay = _c.legend.overlay = False
@@ -1614,7 +1614,7 @@ dc.add_chart(_c, "I4")
 for r in range(V0, VL + 1):
     for c_ in range(1, DW + 1):
         al = dc.cell(r, c_).alignment
-        dc.cell(r, c_).alignment = Alignment(horizontal=al.horizontal, vertical="center")
+        dc.cell(r, c_).alignment = Alignment(horizontal=al.horizontal, vertical="center", indent=al.indent)
 dc.freeze_panes = "B4"
 finish(dc, 90)
 
@@ -1766,13 +1766,13 @@ finish(pr)
 # ================================================================ Calibration_History
 # One row is added at the bottom of the list for every calibration that was started. The macros never change or delete a row.
 ch_ = wb.create_sheet("Calibration_History")
-HCOLS = [("H_TIME", "Time", 18, "dd-mmm-yyyy hh:mm"), ("H_WELL", "Well", 11, None), ("H_MACRO", "Macro", 17, None), ("H_RESULT", "Result", 17, None),
+HCOLS = [("H_TIME", "Time", 19, "dd-mmm-yyyy hh:mm"), ("H_WELL", "Well", 11, None), ("H_MACRO", "Macro", 17, None), ("H_RESULT", "Result", 17, None),
          ("H_PI", "PI (accepted or best trial)", 12, "0.000"), ("H_CHANGE", "Against previous accepted", 12, "+0.0%;-0.0%;0.0%"),
          ("H_INPUTS", "Model inputs changed since the previous accepted calibration", 58, None), ("H_BEFORE", "PI before", 12, "0.000"),
-         ("H_NATIVE", "Native II", 12, "0.000"), ("H_FROM", "Test window from", 14, "dd-mmm-yyyy"), ("H_TO", "Test window to", 16, "dd-mmm-yyyy"),
+         ("H_NATIVE", "Native II", 12, "0.000"), ("H_FROM", "Test window from", 14, "dd-mmm-yyyy"), ("H_TO", "Test window to", 19, "dd-mmm-yyyy"),
          ("H_RATE", "Test rate", 11, "#,##0.0"), ("H_WHP", "Test IWHP (psig)", 11, "0.0"), ("H_PRES", "Pres (psig)", 11, "#,##0"),
          ("H_PR_RATE", "PROSPER rate", 11, "#,##0.0"), ("H_PR_BHP", "PROSPER BHP (psig)", 11, "#,##0"), ("H_ERR", "Rate error", 10, "0.00%"),
-         ("H_ITER", "PROSPER runs", 10, "0"), ("H_SRC", "Inputs from", 10, None), ("H_SAVED", "Saved to .Out?", 10, None),
+         ("H_ITER", "PROSPER runs", 11, "0"), ("H_SRC", "Inputs from", 10, None), ("H_SAVED", "Saved to .Out?", 10, None),
          ("H_NOTE", "Message", 60, None), ("H_SIG", "Input signature", 14, None), ("H_MODEL", "Model identity", 14, None)]
 HC = {k: CL(i) for i, (k, *_r) in enumerate(HCOLS, 1)}
 band(ch_, "Calibration history  \u00b7  every calibration, never overwritten", len(HCOLS))
@@ -1805,7 +1805,7 @@ for n, w in enumerate(wells):
     put(ch_, r, 4, pick("H_TIME", last), F_CALC, "dd-mmm-yyyy hh:mm")
     put(ch_, r, 5, pick("H_PI", last), F_B, "0.000")
     put(ch_, r, 6, f'=IF($B{r}>1,INDEX(${HC["H_CHANGE"]}:${HC["H_CHANGE"]},{last}),"")', F_CALC, "+0.0%;-0.0%;0.0%")
-    put(ch_, r, 7, pick("H_INPUTS", last), F_CALC)
+    put(ch_, r, 7, pick("H_INPUTS", last), F_CALC).alignment = Alignment(horizontal="left", indent=1)
     put(ch_, r, 8, pick("H_PI", first), F_CALC, "0.000")
     put(ch_, r, 9, f'=IF($B{r}>1,E{r}/H{r}-1,"")', F_CALC, "+0.0%;-0.0%;0.0%")
     put(ch_, r, 10, pick("H_TIME", first), F_CALC, "dd-mmm-yyyy")
@@ -1815,8 +1815,8 @@ for v_, st_ in (("CURRENT", GOOD), ("OUTDATED", WARN), ("NOT CALIBRATED", NEUTRA
 # selected well: its latest accepted calibrations in time order, for the chart
 NS = 12
 put(ch_, 5, 13, None)
-heading(ch_, 4, '="Selected well: "&Control!$C$18&" (latest 12)"', 13, 17)
-for j, h in enumerate(("Accepted on", "PI", "Test rate", "Test IWHP", "Pres"), 13):
+heading(ch_, 4, '="Selected well: "&Control!$C$18&" (latest 12)"', 13, 18)
+for j, h in enumerate(("Accepted on", "PI", "Test rate", "Test IWHP", "Pres", "Calibration"), 13):
     hdr(ch_, 5, j, h)
 _sel = f'({hr("H_WELL")}=Control!$C$18)*({hr("H_RESULT")}="ACCEPTED")'
 _cnt = f'COUNTIFS({hr("H_WELL")},Control!$C$18,{hr("H_RESULT")},"ACCEPTED")'
@@ -1825,7 +1825,8 @@ for k in range(NS):
     row_ = f"SUMPRODUCT(LARGE({_sel}*ROW({hr('H_WELL')}),MIN({_cnt},{NS})-{k}))"
     for j, (key, fm) in enumerate((("H_TIME", "dd-mmm-yyyy"), ("H_PI", "0.000"), ("H_RATE", "#,##0"), ("H_WHP", "0"), ("H_PRES", "#,##0")), 13):
         put(ch_, r, j, f'=IF({_cnt}>{k},INDEX(${HC[key]}:${HC[key]},{row_}),"")', F_CALC, fm)
-bar_chart(ch_, "Accepted PI of the selected well", "S4", Reference(ch_, min_col=13, min_row=HS0, max_row=HS0 + NS - 1),
+    put(ch_, r, 18, f'=IF({_cnt}>{k},"No. "&(MAX(0,{_cnt}-{NS})+{k + 1}),"")', F_CALC).alignment = CTR
+bar_chart(ch_, "Accepted PI of the selected well", "T4", Reference(ch_, min_col=18, min_row=HS0, max_row=HS0 + NS - 1),
           [(Reference(ch_, min_col=14, min_row=5, max_row=HS0 + NS - 1), "257DE0")], "PI (STB/d/psi)", "0", w=18, h=8, zero=True)
 heading(ch_, HL_, "2.  All calibrations (newest at the bottom)", 1, len(HCOLS))
 for j, (k, h, w, f_) in enumerate(HCOLS, 1):
@@ -1837,7 +1838,8 @@ for j, (k, h, w, f_) in enumerate(HCOLS, 1):
         c.font = F_N if k in ("H_NOTE", "H_SIG", "H_MODEL") else F_CALC
         if f_:
             c.number_format = f_
-        c.alignment = Alignment(horizontal="fill" if k in ("H_NOTE", "H_SIG", "H_MODEL") else "center" if k in ("H_RESULT", "H_SRC", "H_SAVED", "H_ITER") else None)
+        c.alignment = Alignment(horizontal="fill" if k in ("H_NOTE", "H_SIG", "H_MODEL") else "center" if k in ("H_WELL", "H_RESULT", "H_SRC", "H_SAVED", "H_ITER") else "left" if k == "H_INPUTS" else None,
+                                indent=1 if k == "H_INPUTS" else 0)
 ch_.row_dimensions[HL_ + 1].height = 44
 # names of the parts of Calibration!CAL_SIG_NOW, in the same order; "-" = not a model input (test point, shown in its own columns)
 _nm = {"PRES": "Reservoir pressure", "TRES": "Reservoir temperature", "WHT": "Injection temperature", "WC": "Water cut", "MD_PERF": "Mid-perf MD", "TVD_PERF": "Mid-perf TVD",
