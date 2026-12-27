@@ -1,4 +1,4 @@
-# RLIC injector well model: Excel ↔ PROSPER (OpenServer), V4
+# RLIC injector well model: Excel ↔ PROSPER (OpenServer), V5
 
 V3 is the corrected standalone baseline, built before any HTML integration. V2 fixed the first audit (BUG-01 to BUG-20). V3 fixes the second audit (V2-01 to V2-09), which includes the RLIC choke-based day rules. See [What changed in V3](#what-changed-in-v3) and [What changed in V2](#what-changed-in-v2).
 
@@ -9,7 +9,7 @@ V3 is the corrected standalone baseline, built before any HTML integration. V2 f
 | `tools/build_workbook.py` | Regenerates the workbook from a status file: `python tools/build_workbook.py data/RLIC_status_3y.xlsx RLIC_Prosper_Well_Model.xlsx` |
 | `tools/add_cached_values.py` | Run after the build: `python tools/add_cached_values.py RLIC_Prosper_Well_Model.xlsx`. LibreOffice (headless) calculates a copy of the workbook, and the results are stored in the formula cells. Protected View and file previews then show numbers, and Excel still recalculates on open. |
 | `data/RLIC_status_3y.xlsx` | Source status data. It is DUMMY synthetic data for 15 wells (13 water injectors and 2 acid-gas injectors), covering 15-Oct-2023 to 14-Oct-2026. |
-| `tests/` | `python3 tests/run_all.py RLIC_Prosper_Well_Model.xlsx vba/RLIC_Prosper_Link.bas /tmp/rlic_test` runs the real VBA in LibreOffice (VBA compatibility mode) against a mock OpenServer object, in independent parts at the same time. `python3 tests/check_tables.py RLIC_Prosper_Well_Model.xlsx` recalculates Well_Summary, Comparison, What_If and the measured and native side of Date_Check in plain Python and compares every number. |
+| `tests/` | `python3 tests/run_all.py RLIC_Prosper_Well_Model.xlsx vba/RLIC_Prosper_Link.bas /tmp/rlic_test` runs the real VBA in LibreOffice (VBA compatibility mode) against a mock OpenServer object, in independent parts at the same time. `python3 tests/check_tables.py RLIC_Prosper_Well_Model.xlsx` recalculates Well_Summary, Comparison, What_If and the measured and native side of Date_Check in plain Python and compares every number. `python3 tests/check_srit.py RLIC_Prosper_Well_Model.xlsx /tmp/srit10.xlsx` does the same for the SRIT sheets on a generated ten-year campaign. |
 
 ## Set-up (Windows, Excel desktop, PROSPER with an OpenServer licence)
 1. Open the workbook and save it as `.xlsm`.
@@ -26,7 +26,7 @@ V3 is the corrected standalone baseline, built before any HTML integration. V2 f
 
 ## Workbook design
 Every sheet uses the same look. It is built by `tools/build_workbook.py` and changes no cell, row or key that the macros read.
-- **Title band:** each sheet opens with a navy band and a one-line note. Tabs are coloured by role: blue = inputs (Control, Wells, Prosper_Map), teal = data and model (Daily_Monitor, Calibration), violet = analysis (Well_Summary, Comparison, What_If, Date_Check, Sensitivity, Plot), slate = macro outputs (Prosper_Results, Calibration_History, Prosper_Readback, Log).
+- **Title band:** each sheet opens with a navy band and a one-line note. Tabs are coloured by role: blue = inputs (Control, Wells, SRIT_Data, Prosper_Map), teal = data and model (Daily_Monitor, Calibration), violet = analysis (Well_Summary, Comparison, What_If, SRIT_Analysis, SRIT_Trend, Date_Check, Sensitivity, Plot), slate = macro outputs (Prosper_Results, Calibration_History, Prosper_Readback, Log).
 - **Tables:** light headers with a navy rule, hairline rows, banded rows on the long sheets and no gridlines. Field-key rows are small grey monospace text.
 - **Colour meaning is unchanged:**
   - blue text in a light field = input;
@@ -54,6 +54,24 @@ All are live formulas on the other sheets. They follow the date range when an im
 - Comparison uses one reservoir pressure (Wells!PRES) for all dates, so a real change of reservoir pressure shows up as a change of II.
 - The synthetic data has no relation between daily rate and IWHP. On it, the native model does worse than a constant rate, and years and periods look the same. These tables only mean something with real data.
 - With Control!C20 = Y, `Pull inputs` copies file values to Wells. The three geotherm rows (GEO_*) are compared but never copied, because they share columns with the injection temperature, survey depth and reservoir temperature.
+
+## Step-rate tests (SRIT_Data, SRIT_Analysis, SRIT_Trend)
+One test point can't separate injectivity from reservoir pressure. Several rates can: BHP = reservoir pressure + rate / II.
+
+**Entering tests.** Paste the approved steps into **SRIT_Data**, columns A to I, one row per step. Same well and same date = one test. Row order doesn't matter. There is room for 2,400 steps and 400 tests (13 wells × 2 tests a year × 15 years). Clear the ten EXAMPLE rows first. A gauge BHP is optional: when given, it replaces the calculated BHP. `Use step? = N` leaves a step out. `CHECK ROW` marks a row that can't be used.
+
+**SRIT_Analysis**, for every test:
+- II and reservoir pressure, each with its 95 % uncertainty. GOOD = reservoir pressure is known within ±50 psi (B6), otherwise WEAK. Fewer than three steps give no result.
+- Fracture opening: from the fourth step on, a BHP more than 25 psi (B5) below the line through the lower steps marks that step and all higher ones as `above fracture`, and they are left out of the line. With a 5 psi gauge error, this gave about 1 % false alarms and found 97 % of the openings in a simulation. An opening within the first three steps can't be seen.
+- By well: the latest test against the test before and against today's model, and what to do with Wells!PRES. Nothing is changed for you. Results from EXAMPLE rows never give advice.
+
+**SRIT_Trend**, for up to 30 tests per well: II and reservoir pressure of every test against time, one chart per well, the change per year, whether the trend is clear (95 %), and between which two tests the largest drop happened.
+
+**In PROSPER** (`SRIT in PROSPER`): runs every step at its own IWHP and temperature, first with today's model, then with the II and reservoir pressure of the test. The errors show which describes the well better. B8 = LATEST or ALL tests. Both values are then put back in PROSPER memory and read back. Nothing is saved.
+
+What to keep in mind:
+- The straight line holds only for stabilised steps of about equal length.
+- The calculated BHP uses today's tubing and fluid on Wells for all dates. If a well was recompleted, use gauge BHP for the older tests.
 
 ## PROSPER at other dates (Date_Check)
 At its own test point, a calibrated PROSPER model matches by design. This sheet tests it elsewhere. Set up to six date windows (from and to; use the same day twice for a one-day test such as an SRIT) and run `PROSPER at other dates`.
@@ -134,6 +152,12 @@ At its own test point, a calibrated PROSPER model matches by design. This sheet 
 - **Extend date range to today:** adds empty days up to today.
 - **Log:** every OpenServer call and its status, marked OK, WARN or error. The sheet trims itself to the newest 20,000 entries once it passes 50,000.
 - **Plot:** shows actual rate against the model rate at the measured IWHP, the injectivity ratio and a Hall plot. Use it to spot loss of injectivity.
+
+## What changed in V5
+| Item | Change |
+|---|---|
+| SRIT_Data, SRIT_Analysis, SRIT_Trend | New sheets for step-rate tests: II and reservoir pressure per test, fracture opening, ten-year trends. |
+| `RunSRIT` | New macro and button `SRIT in PROSPER`. |
 
 ## What changed in V4
 | Item | Change |

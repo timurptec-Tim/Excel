@@ -1,7 +1,7 @@
 Attribute VB_Name = "RLIC_Prosper_Link"
 '==============================================================================
 ' RLIC injector well model  -  Excel <-> PROSPER link via Petex OpenServer
-' Version V4 (PROSPER at other dates, calibration history, 27-Dec-2026)
+' Version V5 (SRIT analysis in PROSPER, 27-Dec-2026)
 '
 ' Import into RLIC_Prosper_Well_Model (saved as .xlsm):
 '   Alt+F11 > File > Import File > RLIC_Prosper_Link.bas, then run InstallButtons.
@@ -23,6 +23,8 @@ Attribute VB_Name = "RLIC_Prosper_Link"
 '   WHPSensitivity          - runs PROSPER at the IWHP cases on Sensitivity!J2:N2
 '   RunOtherDates           - runs PROSPER with the calibrated PI at the measured IWHP of
 '                             every window on Date_Check (never saves)
+'   RunSRIT                 - runs PROSPER at every step of the step-rate tests, with today's
+'                             model and with the II and reservoir pressure of the test (never saves)
 '   ImportStatusData        - loads an RLIC status workbook into Daily_Monitor (extends the dates)
 '   ExtendDateRange         - adds empty days to Daily_Monitor / Plot up to today
 '
@@ -66,6 +68,8 @@ Private Const SH_SENS As String = "Sensitivity"
 Private Const SH_PLOT As String = "Plot"
 Private Const SH_DATES As String = "Date_Check"
 Private Const SH_HIST As String = "Calibration_History"
+Private Const SH_SD As String = "SRIT_Data"
+Private Const SH_SA As String = "SRIT_Analysis"
 Private gCalOutcome As String              ' outcome of the last calibration ("" = not started)
 Private gCalPi As Double                   ' its accepted or best trial PI
 Private gCalBefore As Double               ' PI in PROSPER memory before it
@@ -1720,6 +1724,160 @@ fail:
     Resume done
 End Sub
 
+' Runs PROSPER at the measured IWHP and temperature of every step of the step-rate tests of
+' the wells with RUN = Y (SRIT_Analysis!B8: LATEST usable test per well, or ALL).
+' Pass 1 uses today's model (calibrated PI when valid). Pass 2 uses the II and the reservoir
+' pressure of the test. Afterwards both values are put back and read back. Nothing is saved.
+Public Sub RunSRIT()
+    Const T As String = "SRIT in PROSPER"
+    Dim sa As Worksheet, sd As Worksheet, w As Variant, well As String, wtype As String, kT As Long, kD As Long
+    Dim r As Long, lastD As Long, nT As Long, i As Long, tests() As Long, allTests As Boolean, stopMsg As String
+    Dim cII As Long, cP As Long, cRun As Long, piTag As String, prTag As String
+    Dim pi0 As Double, p0 As Double, ok As Boolean, n1 As Long, n2 As Long, m As Long, note As String
+    If Not StartMacro(T) Then Exit Sub
+    On Error GoTo fail
+    Set sa = ThisWorkbook.Worksheets(SH_SA)
+    Set sd = ThisWorkbook.Worksheets(SH_SD)
+    kT = KeyRowOf(sa, "ST_WELL")
+    kD = KeyRowOf(sd, "SD_WELL")
+    allTests = (UCase$(SafeStr(sa.Range("B8").Value)) = "ALL")
+    If kT = 0 Or kD = 0 Then
+        LogLine "", "SRIT", SH_SA, "", "Key rows ST_WELL / SD_WELL not found in column A"
+    ElseIf Connect() Then
+        cII = ColOf(sa, kT, "ST_II"): cP = ColOf(sa, kT, "ST_PRES"): cRun = ColOf(sa, kT, "ST_RUN")
+        lastD = sd.Cells(sd.Rows.Count, 1).End(xlUp).Row
+        For Each w In RunWells()
+            If gAbort Then Exit For
+            well = CStr(w)
+            ' the tests to run for this well
+            nT = 0
+            ReDim tests(0 To 0)
+            r = kT + 1
+            Do While Len(SafeStr(sa.Cells(r, ColOf(sa, kT, "ST_NO")).Value)) > 0
+                If SafeStr(sa.Cells(r, 1).Value) = well And IsNum(sa.Cells(r, cII).Value) Then
+                    If allTests Or SafeStr(sa.Cells(r, ColOf(sa, kT, "ST_LATEST")).Value) = "YES" Then
+                        nT = nT + 1
+                        ReDim Preserve tests(0 To nT)
+                        tests(nT) = r
+                    End If
+                End If
+                r = r + 1
+            Loop
+            If nT > 0 Then
+                SetStatus T & ": " & well & " (" & nT & " test(s))"
+                stopMsg = ""
+                wtype = WellType(well)
+                piTag = MapTag(Ctl(12), "PUSH", wtype)
+                prTag = MapTag("PRES", "PUSH", wtype)
+                If Len(piTag) = 0 Or Len(prTag) = 0 Or Len(MapTag("IWHP", "RUN", wtype)) = 0 Or Len(MapTag("RATE", "RESULT", wtype)) = 0 Then
+                    stopMsg = "no active PI, PRES, IWHP or RATE tag in Prosper_Map"
+                ElseIf Not PrepareWell(well) Then
+                    stopMsg = PrepFailMsg()
+                ElseIf Not UseCalibratedPI(well) Then
+                    stopMsg = "calibrated PI could not be set"
+                ElseIf Not ApplyMap("RUN", well, "IWHP") Then
+                    stopMsg = "run conditions other than IWHP (temperature) could not be set"
+                Else
+                    pi0 = DoGetNum(piTag, well, ok)
+                    If ok Then p0 = DoGetNum(prTag, well, ok)
+                    If Not ok Then stopMsg = "PI and reservoir pressure in PROSPER could not be read, so they could not be put back"
+                End If
+                If Len(stopMsg) > 0 Then LogLine well, "SRIT", "", "", "Stopped: " & stopMsg
+                For i = 1 To nT
+                    r = tests(i)
+                    sa.Cells(r, ColOf(sa, kT, "ST_SIG")).Value = SafeStr(sa.Cells(r, ColOf(sa, kT, "ST_SIGNOW")).Value)
+                    sa.Cells(r, ColOf(sa, kT, "ST_TIME")).Value = Now
+                    sa.Cells(r, ColOf(sa, kT, "ST_PI")).ClearContents
+                    If Len(stopMsg) > 0 Then
+                        sa.Cells(r, cRun).Value = "Stopped: " & stopMsg
+                    Else
+                        sa.Cells(r, ColOf(sa, kT, "ST_PI")).Value = pi0
+                        n1 = SritPass(sd, kD, lastD, well, wtype, CLng(sa.Cells(r, ColOf(sa, kT, "ST_NO")).Value), "SD_Q_NOW", "SD_B_NOW", True, m)
+                        n2 = 0
+                        If DoSet(piTag, sa.Cells(r, cII).Value, well) Then
+                            If DoSet(prTag, sa.Cells(r, cP).Value, well) Then
+                                n2 = SritPass(sd, kD, lastD, well, wtype, CLng(sa.Cells(r, ColOf(sa, kT, "ST_NO")).Value), "SD_Q_SRIT", "SD_B_SRIT", False, m)
+                            End If
+                        End If
+                        note = n1 & " of " & m & " steps, today's model; " & n2 & " of " & m & ", SRIT model"
+                        If n1 = 0 And n2 = 0 Then note = "Stopped: no step could be calculated - see Log"
+                        ' today's model back into PROSPER memory, confirmed by reading it
+                        If Not (PutBack(piTag, pi0, well) And PutBack(prTag, p0, well)) Then
+                            LogLine well, "SRIT", piTag, pi0, "PI / reservoir pressure could not be put back - PROSPER memory holds the SRIT values"
+                            stopMsg = "PI / reservoir pressure could not be put back in PROSPER memory (nothing was saved)"
+                            note = "Stopped: " & stopMsg
+                        End If
+                        sa.Cells(r, cRun).Value = note
+                    End If
+                    If gAbort Then Exit For
+                Next i
+            End If
+        Next w
+    End If
+done:
+    EndMacro T
+    Exit Sub
+fail:
+    RuntimeFail T
+    Resume done
+End Sub
+
+' One pass over the usable steps of a test with the model now in PROSPER memory.
+' Returns the number of steps calculated; m = number of usable steps.
+Private Function SritPass(ByVal sd As Worksheet, ByVal kD As Long, ByVal lastD As Long, ByVal well As String, ByVal wtype As String, _
+                          ByVal testNo As Long, ByVal qKey As String, ByVal bKey As String, ByVal first As Boolean, ByRef m As Long) As Long
+    Dim r As Long, cT As Long, cS As Long, cW As Long, cH As Long, cQ As Long, cB As Long, cU As Long
+    Dim whp As Variant, wht As Variant, whpTag As String, whtTag As String, rateTag As String, bhpTag As String
+    Dim q As Double, b As Double, ok As Boolean, okB As Boolean, okT As Boolean, st As String
+    whpTag = MapTag("IWHP", "RUN", wtype)
+    whtTag = MapTag("WHT", "RUN", wtype)
+    rateTag = MapTag("RATE", "RESULT", wtype)
+    bhpTag = MapTag("BHP", "RESULT", wtype)
+    cT = ColOf(sd, kD, "SD_TEST"): cS = ColOf(sd, kD, "SD_STATUS"): cW = ColOf(sd, kD, "SD_WHP"): cH = ColOf(sd, kD, "SD_WHT")
+    cQ = ColOf(sd, kD, qKey): cB = ColOf(sd, kD, bKey): cU = ColOf(sd, kD, "SD_USED")
+    m = 0
+    For r = kD + 1 To lastD
+        If IsNum(sd.Cells(r, cT).Value) Then
+            If sd.Cells(r, cT).Value = testNo Then
+                sd.Cells(r, cQ).ClearContents
+                sd.Cells(r, cB).ClearContents
+                If first Then sd.Cells(r, cU).ClearContents
+                st = SafeStr(sd.Cells(r, cS).Value)
+                whp = sd.Cells(r, cW).Value
+                If (st = "fit" Or st = "above fracture") And IsNum(whp) And Not gAbort Then
+                    m = m + 1
+                    wht = sd.Cells(r, cH).Value
+                    okT = True
+                    If Len(whtTag) > 0 And IsNum(wht) Then okT = DoSet(whtTag, wht, well)
+                    If okT Then
+                        If DoSet(whpTag, whp, well) Then
+                            If RunCalc(well) Then
+                                q = DoGetNum(rateTag, well, ok)
+                                okB = True
+                                If Len(bhpTag) > 0 Then b = DoGetNum(bhpTag, well, okB)
+                                If ok And okB Then
+                                    sd.Cells(r, cQ).Value = q
+                                    If Len(bhpTag) > 0 Then sd.Cells(r, cB).Value = b
+                                    sd.Cells(r, cU).Value = whp
+                                    SritPass = SritPass + 1
+                                End If
+                            End If
+                        End If
+                    End If
+                End If
+            End If
+        End If
+    Next r
+End Function
+
+' Sets a value in PROSPER memory and confirms it by reading it back.
+Private Function PutBack(ByVal tag As String, ByVal v As Double, ByVal well As String) As Boolean
+    Dim x As Double, ok As Boolean
+    If Not DoSet(tag, v, well) Then Exit Function
+    x = DoGetNum(tag, well, ok)
+    PutBack = ok And Abs(x - v) <= 0.0001 * Application.Max(1, Abs(v))
+End Function
+
 Public Sub CreateFilesFromTemplate()
     Const T As String = "Create files from template"
     Dim w As Variant, tplW As String, tplG As String, tpl As String, f As String, n As Long, wt As String
@@ -2111,13 +2269,13 @@ Public Sub InstallButtons()
     Next i
     On Error GoTo 0
     macroNames = Array("CreateFilesFromTemplate", "PushInputs", "PullInputs", "RunAtTestIWHP", _
-                       "CalibratePI", "PushCalibrateAll", "WHPSensitivity", "RunOtherDates", "ImportStatusData", "ExtendDateRange")
+                       "CalibratePI", "PushCalibrateAll", "WHPSensitivity", "RunOtherDates", "RunSRIT", "ImportStatusData", "ExtendDateRange")
     caps = Array("1   Create files from template", "2   Push inputs  (APPROVED wells)", _
                  "3   Pull inputs  (PROSPER -> Readback)", "4   Run at test IWHP", _
                  "5   Calibrate PI to test rate", "Push + calibrate  (APPROVED, Run = Y)", _
-                 "WHP sensitivity  (selected well)", "PROSPER at other dates  (Run = Y)", "Import status data", "Extend date range to today")
+                 "WHP sensitivity  (selected well)", "PROSPER at other dates  (Run = Y)", "SRIT in PROSPER  (Run = Y)", "Import status data", "Extend date range to today")
     colors = Array(RGB(23, 55, 94), RGB(23, 55, 94), RGB(23, 55, 94), RGB(23, 55, 94), RGB(23, 55, 94), _
-                   RGB(15, 118, 110), RGB(124, 58, 237), RGB(124, 58, 237), RGB(71, 85, 105), RGB(71, 85, 105))
+                   RGB(15, 118, 110), RGB(124, 58, 237), RGB(124, 58, 237), RGB(124, 58, 237), RGB(71, 85, 105), RGB(71, 85, 105))
     L = ws.Range("F4").Left
     T = ws.Range("F4").Top
     For i = LBound(macroNames) To UBound(macroNames)
@@ -2142,5 +2300,5 @@ Public Sub InstallButtons()
             .MarginLeft = 12
         End With
     Next i
-    MsgBox "Buttons installed on the Control sheet (RLIC PROSPER link V4).", vbInformation
+    MsgBox "Buttons installed on the Control sheet (RLIC PROSPER link V5).", vbInformation
 End Sub

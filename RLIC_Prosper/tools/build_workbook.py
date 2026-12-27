@@ -24,6 +24,9 @@ from openpyxl.formatting.rule import CellIsRule, FormulaRule
 from openpyxl.chart.shapes import GraphicalProperties
 from openpyxl.chart.axis import ChartLines
 from openpyxl.drawing.line import LineProperties
+from openpyxl.drawing.text import CharacterProperties
+from openpyxl.chart.error_bar import ErrorBars
+from openpyxl.chart.data_source import NumDataSource, NumRef
 
 SRC, OUT = sys.argv[1], sys.argv[2]
 
@@ -73,7 +76,7 @@ NOB = Border()
 GOOD, WARN, SERIOUS, BAD, NEUTRAL = ("E3F4E8", "146C2E"), ("FEF3D6", "8A5A00"), ("FDE6D8", "9A3B12"), ("FCE3E3", "B42318"), (None, "94A3B8")
 TAB = {"README": NAVY, "Control": "2563EB", "Wells": "2563EB", "Prosper_Map": "2563EB", "Daily_Monitor": "0F766E",
        "Calibration": "0F766E", "Sensitivity": "7C3AED", "Plot": "7C3AED",
-       "Well_Summary": "7C3AED", "Comparison": "7C3AED", "What_If": "7C3AED", "Date_Check": "7C3AED", "Calibration_History": "64748B", "Prosper_Results": "64748B",
+       "Well_Summary": "7C3AED", "Comparison": "7C3AED", "What_If": "7C3AED", "Date_Check": "7C3AED", "SRIT_Analysis": "7C3AED", "SRIT_Trend": "7C3AED", "SRIT_Data": "2563EB", "Calibration_History": "64748B", "Prosper_Results": "64748B",
        "Prosper_Readback": "64748B", "Log": "64748B"}
 
 # ---------------------------------------------------------------- source data
@@ -211,6 +214,7 @@ readme = [
     ("SHEETS", F_B),
     ("Control          Run settings: PROSPER file folder, templates, backup folder, calc command, calibration tags, tolerance, selected well.", None),
     ("Wells            One row per well: PROSPER file, run flag, APPROVED flag, reservoir, completion, fluid, calibration window.", None),
+    ("SRIT_Data        Step-rate tests: one row per approved step. Paste into columns A to I.", None),
     ("Daily_Monitor    Daily Rate, IWHP and choke per well (from RLIC_status_3y) with day status, pressure evidence, QC flag, native Pwf,", None),
     ("                 model rate, actual/model ratio and Hall plot.", None),
     ("Calibration      Test point per well (average of QC = OK days in the calibration window), native VLP, calibrated injectivity index,", None),
@@ -219,6 +223,8 @@ readme = [
     ("Well_Summary     Every well on one page: test point, share of injection, uptime, day counts, PROSPER status, totals by system.", None),
     ("Comparison       Period A against period B (with the cause of the rate change), year by year, and model against measurement.", None),
     ("What_If          Rate of every water injector at each IWHP, gain from extra pressure, and how far II moves when an input is wrong.", None),
+    ("SRIT_Analysis    II and reservoir pressure from each step-rate test, fracture opening, change since the test before, and what to do.", None),
+    ("SRIT_Trend       II and reservoir pressure of every step-rate test over the years: selected well, trend by well and one chart per well.", None),
     ("Date_Check       PROSPER against measured and native rate at up to six other dates, with the calibrated PI held fixed.", None),
     ("Sensitivity      Native VLP (several IWHP) vs IPR curves for the selected water injector, plus PROSPER operating points.", None),
     ("Plot             Actual vs model rate, injectivity ratio and Hall plot for the selected water injector.", None),
@@ -279,7 +285,7 @@ readme = [
      f"({len(water_wells)} water injectors, {len(gas_wells)} acid-gas injectors).", None),
 ]
 # Cover page: navy band, version line, then sections (B = label / sheet link, C = text).
-band(rd, "RLIC Injector Well Model  ·  Excel ↔ PROSPER (OpenServer)", 4, right="V4   ")
+band(rd, "RLIC Injector Well Model  ·  Excel ↔ PROSPER (OpenServer)", 4, right="V5   ")
 rd.row_dimensions[2].height = 22
 note(rd, "B2", "Audit corrections V2/V3: protected saves, approval flag, backups, required tags, accepted-calibration identity, "
               "numeric result checks, sensitivity run status, file-wide duplicates, RLIC choke-based day rules, auto date range.")
@@ -1439,6 +1445,520 @@ for c_, v in ((16, "=$B$5"), (17, "=$B$5+$B$6")):
 wi.freeze_panes = "B4"
 finish(wi)
 
+# ================================================================ SRIT_Data / SRIT_Analysis
+# Step-rate injectivity tests. SRIT_Data: one row per approved step (A:I typed or pasted, the rest are formulas and macro results).
+# SRIT_Analysis: a straight line Pwf = Pres + rate / II through the steps of each test gives II AND reservoir pressure.
+# Macro RunSRIT finds rows and columns by the grey keys (SD_* and ST_*).
+NSR, NST, NSP = 2400, 400, 8                           # step rows, tests, steps shown for the selected test
+sd = wb.create_sheet("SRIT_Data")
+sa = wb.create_sheet("SRIT_Analysis")
+SDC = [("SD_WELL", "Well", 10, None), ("SD_DATE", "Test date", 13, "dd-mmm-yyyy"), ("SD_STEP", "Step", 7, "0"), ("SD_RATE", "Rate (bbl/d)", 11, "#,##0"),
+       ("SD_WHP", "IWHP (psig)", 10, "0"), ("SD_WHT", "Injection temp (degF)", 11, "0"), ("SD_BHP", "Gauge BHP at mid-perf (psig), optional", 14, "#,##0"),
+       ("SD_USE", "Use step? (Y/N)", 9, None), ("SD_NOTE", "Note", 34, None),
+       ("SD_TEST", "Test no.", 8, "0"), ("SD_DPF", "Friction (psi)", 9, "0.0"), ("SD_PWF", "BHP (psig)", 10, "#,##0"), ("SD_DIFF", "Calculated minus gauge (psi)", 12, "+0.0;-0.0;0.0"),
+       ("SD_LINE", "Line through the lower steps (psig)", 13, "#,##0"), ("SD_RES", "Against that line (psi)", 11, "+0;-0;0"), ("SD_STATUS", "Status", 16, None),
+       ("SD_USED", "IWHP used", 10, "0"), ("SD_Q_NOW", "Rate, today's model", 11, "#,##0"), ("SD_B_NOW", "BHP, today's model", 11, "#,##0"),
+       ("SD_Q_SRIT", "Rate, SRIT model", 11, "#,##0"), ("SD_B_SRIT", "BHP, SRIT model", 11, "#,##0"),
+       ("SD_E_NOW", "Error, today's model", 11, "+0.0%;-0.0%;0.0%"), ("SD_E_SRIT", "Error, SRIT model", 11, "+0.0%;-0.0%;0.0%"),
+       ("SD_WR", "Well row", 8, "0"), ("SD_OK", "Counts", 8, "0"), ("SD_Q2", "q2", 11, "0.00E+00"), ("SD_QP", "q x P", 11, "0.00E+00"), ("SD_P2", "P2", 11, "0.00E+00"),
+       ("SD_NP", "Lower steps", 8, "0"), ("SD_SL", "Their slope", 10, "0.00000"), ("SD_BRK", "1 / rate if below", 10, "0.00E+00"), ("SD_ORD", "Order", 10, "0")]
+SC = {k: CL(i) for i, (k, *_r) in enumerate(SDC, 1)}
+D0_, D1_ = 6, 5 + NSR
+
+
+def sr(key):
+    return f"SRIT_Data!${SC[key]}${D0_}:${SC[key]}${D1_}"
+
+
+def sl(key):                                          # same range, used on SRIT_Data itself
+    return f"${SC[key]}${D0_}:${SC[key]}${D1_}"
+
+
+STC = [("ST_WELL", "Well", None), ("ST_DATE", "Test date", "dd-mmm-yyyy"), ("ST_NO", "Test no.", "0"), ("ST_RESULT", "Result", None), ("ST_N", "Steps used", "0"),
+       ("ST_NFIT", "Steps on the line", "0"), ("ST_II", "II (bbl/d/psi)", "0.0"), ("ST_IIPM", "\u00b1 (95 %)", "0.0"), ("ST_PRES", "Reservoir pressure (psig)", "#,##0"),
+       ("ST_PRPM", "\u00b1 (95 %)", "0"), ("ST_MISS", "Typical miss of the line (psi)", "0.0"), ("ST_QMAX", "Highest rate (bbl/d)", "#,##0"),
+       ("ST_FLO", "Fracture opened above BHP (psig)", "#,##0"), ("ST_FHI", "and below BHP (psig)", "#,##0"), ("ST_FWHP", "Highest IWHP without opening (psig)", "0"),
+       ("ST_FGR", "Gradient at that BHP (psi/ft)", "0.000"), ("ST_GAUGE", "Calculated minus gauge BHP (psi)", "+0.0;-0.0;0.0"), ("ST_LATEST", "Latest of the well?", None),
+       ("ST_DATA", "Data", None), ("ST_STATE", "PROSPER run", None), ("ST_E_NOW", "Typical error, today's model", "0.0%"), ("ST_E_SRIT", "Typical error, SRIT model", "0.0%"),
+       ("ST_RUN", "Run result", None), ("ST_TIME", "Run time", "dd-mmm-yyyy hh:mm"), ("ST_PI", "PI of today's model", "0.000"), ("ST_SIG", "Model at the run", None), ("ST_SIGNOW", "Model now", None),
+       ("ST_OKD", "Date if usable", "0"), ("ST_BRK", "1 / opening rate", "0.00E+00"), ("ST_SX", "Sum q", "0.00E+00"), ("ST_SY", "Sum P", "0.00E+00"), ("ST_SXX", "Sum q2", "0.00E+00"),
+       ("ST_SXY", "Sum qP", "0.00E+00"), ("ST_SYY", "Sum P2", "0.00E+00"), ("ST_SLOPE", "Slope", "0.00000"), ("ST_SE", "Scatter", "0.00"), ("ST_SEQ", "Well and order", "0")]
+TC = {k: CL(i) for i, (k, *_r) in enumerate(STC, 1)}
+SW = 19                                               # width of the visible part of SRIT_Analysis
+W_ = 24                                               # section 1: by well
+W0, W1 = W_ + 3, W_ + 2 + NW
+TT = W1 + 4                                           # section 2: all tests
+TK, T0 = TT + 3, TT + 4
+T1 = T0 + NST - 1
+
+
+def tr(key):
+    return f"SRIT_Analysis!${TC[key]}${T0}:${TC[key]}${T1}"
+
+
+def tl(key):
+    return f"${TC[key]}${T0}:${TC[key]}${T1}"
+
+
+# ---------------------------------------------------------------- SRIT_Data
+band(sd, "SRIT data  \u00b7  one row per approved step", len(SDC))
+note(sd, "A2", "Type or paste into columns A to I only; the rest fills itself. Same well and same date = one test. Use the stabilised value of each step. Water injectors only.")
+note(sd, "A3", "The rows marked EXAMPLE are not RLIC data: clear them (A to I) before you enter real tests.")
+for c1, c2, t in ((10, 16, "Calculated"), (17, 23, "PROSPER (macro 'SRIT in PROSPER')"), (24, 32, "Working columns")):
+    group(sd, 3, c1, c2, t)
+for j, (k, h, w, f_) in enumerate(SDC, 1):
+    hdr(sd, 4, j, h, w)
+    c = sd.cell(5, j, k)
+    c.font, c.fill, c.alignment = F_KEY, FILL_KEY, Alignment(horizontal="center")
+sd.row_dimensions[4].height = 58
+_ex1 = [(3000, 180, 92), (4500, 260, 93), (6000, 345, 94), (7500, 450, 95), (8500, 525, 96)]          # the illustrative XX-1 steps from the project brief
+_ex2 = [(3200, 205, 90), (4700, 302, 91), (6300, 404, 92), (7800, 502, 92), (9900, 560, 93)]          # made up here: the last step shows an opening fracture
+_ex = [("XX-1", dt.date(2026, 11, 10), i + 1, q, p, t, "EXAMPLE - illustrative steps") for i, (q, p, t) in enumerate(_ex1)] + \
+      [("XX-1", dt.date(2026, 5, 12), i + 1, q, p, t, "EXAMPLE - made up, opens a fracture") for i, (q, p, t) in enumerate(_ex2)]
+_wx = lambda key: f"INDEX(Wells!${CL(WK[key])}$6:${CL(WK[key])}${LASTW}"
+_cx = lambda key: f"INDEX(Calibration!${CL(CK[key])}$6:${CL(CK[key])}${LASTC}"
+for r in range(D0_, D1_ + 1):
+    V = {k: f"${a}{r}" for k, a in SC.items()}
+    ex = _ex[r - D0_] if r - D0_ < len(_ex) else None
+    vals = dict(zip(("SD_WELL", "SD_DATE", "SD_STEP", "SD_RATE", "SD_WHP", "SD_WHT"), ex[:6]), SD_USE="Y", SD_NOTE=ex[6]) if ex else {}
+    for k, h, w, f_ in SDC[:9]:
+        c = put(sd, r, 1 + [x[0] for x in SDC].index(k), vals.get(k), F_IN, f_, border=ROWLINE)
+        if k in ("SD_WELL", "SD_DATE", "SD_STEP", "SD_USE"):
+            c.alignment = Alignment(horizontal="center")
+    wr = V["SD_WR"]
+    x_ = lambda f, key: f"{f(key)},{wr})"
+    ID, RH, PHx = x_(_wx, "TBG_ID"), x_(_cx, "RHO"), x_(_cx, "PH")
+    vel = f"({V['SD_RATE']}*5.615/86400/(PI()/4*({ID}/12)^2))"
+    re_ = f"(1488*{RH}*{vel}*({ID}/12)/{x_(_wx, 'MU_W')})"
+    good = f"{V['SD_OK']}=1"
+    same = f"{sl('SD_TEST')},{V['SD_TEST']},{sl('SD_OK')},1,{sl('SD_RATE')},\"<\"&{V['SD_RATE']}"
+    up = r - 1                                        # rows above, from the key row (text there is ignored)
+    prev = f"$A$5:$A{up},{V['SD_WELL']},$B$5:$B{up},{V['SD_DATE']}"
+    T_ = SC["SD_TEST"]
+    F = {
+        "SD_TEST": f'=IF(AND({V["SD_WELL"]}<>"",ISNUMBER({V["SD_DATE"]})),IF(COUNTIFS({prev})=0,MAX(${T_}$5:${T_}{up})+1,SUMIFS(${T_}$5:${T_}{up},{prev})/COUNTIFS({prev})),"")',
+        "SD_WR": f'=IF({V["SD_WELL"]}="","",IFERROR(IF(ISNUMBER({_cx("RHO")},MATCH({V["SD_WELL"]},Wells!$B$6:$B${LASTW},0))),MATCH({V["SD_WELL"]},Wells!$B$6:$B${LASTW},0),""),""))',
+        "SD_DPF": f'=IF(AND(ISNUMBER({wr}),ISNUMBER({V["SD_RATE"]})),IF({V["SD_RATE"]}>0,{x_(_wx, "FRIC_MULT")}*0.25/LOG10({x_(_wx, "TBG_ROUGH")}/(3.7*{ID})+5.74/{re_}^0.9)^2'
+                  f'*({x_(_wx, "MD_PERF")}/({ID}/12))*{RH}*{vel}^2/(2*32.174)/144,""),"")',
+        "SD_PWF": f'=IF(ISNUMBER({V["SD_DPF"]}),IF(ISNUMBER({V["SD_BHP"]}),{V["SD_BHP"]},IF(ISNUMBER({V["SD_WHP"]}),{V["SD_WHP"]}+{PHx}-{V["SD_DPF"]},"")),"")',
+        "SD_DIFF": f'=IF(AND(ISNUMBER({V["SD_DPF"]}),ISNUMBER({V["SD_BHP"]}),ISNUMBER({V["SD_WHP"]})),{V["SD_WHP"]}+{PHx}-{V["SD_DPF"]}-{V["SD_BHP"]},"")',
+        "SD_OK": f'=IF(AND(ISNUMBER({V["SD_TEST"]}),ISNUMBER({V["SD_PWF"]})),IF(AND(UPPER({V["SD_USE"]})<>"N",{V["SD_TEST"]}<={NST}),1,0),0)',
+        "SD_Q2": f'=IF({good},{V["SD_RATE"]}^2,"")', "SD_QP": f'=IF({good},{V["SD_RATE"]}*{V["SD_PWF"]},"")', "SD_P2": f'=IF({good},{V["SD_PWF"]}^2,"")',
+        "SD_NP": f'=IF({good},COUNTIFS({same}),"")',
+        "SD_SL": f'=IF(N({V["SD_NP"]})>=3,({V["SD_NP"]}*SUMIFS({sl("SD_QP")},{same})-SUMIFS({sl("SD_RATE")},{same})*SUMIFS({sl("SD_PWF")},{same}))'
+                 f'/({V["SD_NP"]}*SUMIFS({sl("SD_Q2")},{same})-SUMIFS({sl("SD_RATE")},{same})^2),"")',
+        "SD_LINE": f'=IF(ISNUMBER({V["SD_SL"]}),SUMIFS({sl("SD_PWF")},{same})/{V["SD_NP"]}+{V["SD_SL"]}*({V["SD_RATE"]}-SUMIFS({sl("SD_RATE")},{same})/{V["SD_NP"]}),"")',
+        "SD_RES": f'=IF(ISNUMBER({V["SD_LINE"]}),{V["SD_PWF"]}-{V["SD_LINE"]},"")',
+        "SD_BRK": f'=IF(ISNUMBER({V["SD_RES"]}),IF({V["SD_RES"]}<-SRIT_Analysis!$B$5,1/{V["SD_RATE"]},0),0)',
+        "SD_STATUS": f'=IF(COUNTA($A{r}:$G{r})=0,"",IF(NOT(AND(ISNUMBER({V["SD_TEST"]}),ISNUMBER({V["SD_PWF"]}))),"CHECK ROW",IF({V["SD_TEST"]}>{NST},"CHECK ROW",IF({V["SD_OK"]}=0,"not used",'
+                     f'IF({V["SD_RATE"]}*INDEX({tr("ST_BRK")},{V["SD_TEST"]})>=0.9999,"above fracture","fit")))))',
+        "SD_ORD": f'=IF({good},{V["SD_TEST"]}*100+{V["SD_NP"]}+COUNTIFS(${T_}$5:${T_}{up},{V["SD_TEST"]},${SC["SD_OK"]}$5:${SC["SD_OK"]}{up},1,$D$5:$D{up},{V["SD_RATE"]})+1,"")',
+    }
+    for a, b in (("SD_E_NOW", "SD_Q_NOW"), ("SD_E_SRIT", "SD_Q_SRIT")):
+        F[a] = f'=IF(AND({good},ISNUMBER({V[b]}),ISNUMBER({V["SD_USED"]})),IF(ABS({V["SD_USED"]}-N({V["SD_WHP"]}))<0.001,{V[b]}/{V["SD_RATE"]}-1,""),"")'
+    for j, (k, h, w, f_) in enumerate(SDC, 1):
+        if j > 9:
+            c = put(sd, r, j, F.get(k), F_LINK if k not in F else F_N if j > 23 else F_CALC, f_, border=ROWLINE)
+            if k in ("SD_TEST", "SD_STATUS"):
+                c.alignment = Alignment(horizontal="center")
+for col_, lst in (("A", f"=Wells!$B$6:$B${5 + NW}"), ("H", '"Y,N"')):
+    d_ = DataValidation(type="list", formula1=lst, allow_blank=True)
+    sd.add_data_validation(d_)
+    d_.add(f"{col_}{D0_}:{col_}{D1_}")
+_q = f"{SC['SD_STATUS']}{D0_}:{SC['SD_STATUS']}{D1_}"
+for v_, st_ in (("fit", GOOD), ("above fracture", SERIOUS), ("not used", NEUTRAL), ("CHECK ROW", BAD)):
+    chip(sd, _q, v_, st_)
+chip_if(sd, f"I{D0_}:I{D1_}", f'LEFT(I{D0_},7)="EXAMPLE"', WARN)
+sd.freeze_panes = f"D{D0_}"
+finish(sd, 90)
+
+# ---------------------------------------------------------------- SRIT_Analysis
+band(sa, "SRIT analysis  \u00b7  injectivity and reservoir pressure from step-rate tests", SW)
+note(sa, "A2", "Each test: straight line BHP = reservoir pressure + rate / II through its steps. One test point can never separate the two; several rates can. "
+               "It holds only if every step was stabilised and lasted about the same time.")
+for c_ in range(1, len(STC) + 1):
+    sa.column_dimensions[CL(c_)].width = 12
+sa.column_dimensions["A"].width = 42
+sa.column_dimensions["D"].width = 16
+sa.column_dimensions["S"].width = 46
+sa.column_dimensions["T"].width = 14
+sa.column_dimensions[TC["ST_RUN"]].width = 34
+sa.column_dimensions[TC["ST_TIME"]].width = 18
+hdr(sa, 4, 1, "Settings")
+hdr(sa, 4, 2, "Value")
+for r, lab, v, fm, fl in ((5, "Fracture flag: BHP below the line by more than (psi)", 25, "0", FILL_ASSUME), (6, "Reservoir pressure is good if known within \u00b1 (psi)", 50, "0", FILL_ASSUME),
+                          (7, "Compare rates at IWHP (psig)", 600, "0", FILL_IN), (8, "Tests to run in PROSPER (LATEST / ALL)", "LATEST", None, FILL_IN)):
+    put(sa, r, 1, lab, F_CALC)
+    put(sa, r, 2, v, F_IN, fm, fl).alignment = CTR
+put(sa, 9, 1, "Test shown on the right (type a test no. to change)", F_CALC)
+put(sa, 9, 2, f'=IFERROR(INDEX($T${W0}:$T${W1},MATCH(Control!$C$18,$A${W0}:$A${W1},0)),0)', F_LINK, "0", FILL_IN).alignment = CTR
+d_ = DataValidation(type="list", formula1='"LATEST,ALL"')
+sa.add_data_validation(d_)
+d_.add("B8")
+note(sa, "A10", "Limits: a fracture that opens within the first three steps cannot be seen.")
+note(sa, "A11", "PROSPER's PI model is a straight line too, so it is judged on the 'fit' steps only.")
+# selected test
+for j, h in enumerate(("Step (by rate)", "Rate (bbl/d)", "IWHP (psig)", "BHP (psig)", "Line (psig)", "Miss (psi)", "PROSPER, today", "PROSPER, SRIT", "Status"), 4):
+    hdr(sa, 4, j, h)
+sa.row_dimensions[4].height = 30
+_t = "$B$9"
+for i in range(NSP):
+    r = 5 + i
+    m_ = f"MATCH({_t}*100+{i + 1},{sr('SD_ORD')},0)"
+    sp = lambda key: f"INDEX({sr(key)},{m_})"
+    tx = lambda key: f"INDEX({tl(key)},{_t})"
+    put(sa, r, 4, f'=IF(ISNUMBER({m_}),"Step {i + 1}","")', F_CALC).alignment = CTR
+    has = f'ISNUMBER({m_})'
+    put(sa, r, 5, f'=IF({has},{sp("SD_RATE")},"")', F_CALC, "#,##0")
+    put(sa, r, 6, f'=IF({has},IF(ISNUMBER({sp("SD_WHP")}),{sp("SD_WHP")},""),"")', F_CALC, "0")
+    put(sa, r, 7, f'=IF({has},{sp("SD_PWF")},"")', F_CALC, "#,##0")
+    put(sa, r, 8, f'=IF({has},IF(ISNUMBER({tx("ST_II")}),{tx("ST_PRES")}+E{r}/{tx("ST_II")},""),"")', F_CALC, "#,##0")
+    put(sa, r, 9, f'=IF(AND(ISNUMBER(G{r}),ISNUMBER(H{r})),G{r}-H{r},"")', F_CALC, "+0;-0;0")
+    for c_, e_, q_ in ((10, "SD_E_NOW", "SD_Q_NOW"), (11, "SD_E_SRIT", "SD_Q_SRIT")):
+        put(sa, r, c_, f'=IF({has},IF(AND({tx("ST_STATE")}="OK",ISNUMBER({sp(e_)})),{sp(q_)},""),"")', F_CALC, "#,##0")
+    put(sa, r, 12, f'=IF({has},{sp("SD_STATUS")},"")', F_CALC).alignment = CTR
+for v_, st_ in (("fit", GOOD), ("above fracture", SERIOUS)):
+    chip(sa, f"L5:L{4 + NSP}", v_, st_)
+put(sa, 13, 4, f'=IF(N({_t})>0,IFERROR(INDEX({tl("ST_WELL")},{_t})&", test "&{_t}&" of "&MAX({sr("SD_TEST")})&": reservoir pressure "&ROUND(INDEX({tl("ST_PRES")},{_t}),0)&" \u00b1 "&ROUND(INDEX({tl("ST_PRPM")},{_t}),0)'
+               f'&" psig, II "&ROUND(INDEX({tl("ST_II")},{_t}),1)&" \u00b1 "&ROUND(INDEX({tl("ST_IIPM")},{_t}),1),"This test has no result"),"No test for the selected well")', F_B, border=NOB)
+
+heading(sa, W_, "1.  By well: latest usable test, and what it means for the model", 1, SW)
+for c1, c2, t in ((1, 4, ""), (5, 8, "Latest test"), (9, 11, "Against the test before"), (12, 14, "Model today"), (15, 17, "Rate at the IWHP in B7 (bbl/d)"), (18, 19, "")):
+    group(sa, W_ + 1, c1, c2, t)
+for j, h in enumerate(("Well", "Usable tests", "Latest test", "Result", "II (bbl/d/psi)", "\u00b1 (95 %)", "Reservoir pressure (psig)", "\u00b1 (95 %)", "II before", "II change",
+                       "Clear change?", "Wells!PRES (psig)", "SRIT minus Wells!PRES (psi)", "II today", "SRIT model", "Today's model", "Difference", "Highest IWHP without opening", "What to do"), 1):
+    hdr(sa, W_ + 2, j, h)
+hdr(sa, W_ + 2, 20, "Test no.")
+hdr(sa, W_ + 2, 21, "Working: date of the test before")
+group(sa, W_ + 1, 20, 21, "")
+sa.row_dimensions[W_ + 2].height = 44
+for n, w in enumerate(water_wells):
+    r, cr, wr = W0 + n, CROW[w], WROW[w]
+    a = f"({tl('ST_WELL')}=$A{r})"
+    L_ = f"$T{r}"
+    tx = lambda key: f"INDEX({tl(key)},{L_})"
+    has = f"N({L_})>0"
+    put(sa, r, 1, f"={wref('WELL', wr)}", F_LINK)
+    put(sa, r, 20, f"=SUMPRODUCT({a}*({tl('ST_LATEST')}=\"YES\")*{tl('ST_NO')})", F_N, "0")
+    put(sa, r, 2, f"=SUMPRODUCT({a}*({tl('ST_OKD')}>0))", F_CALC, "0").alignment = CTR
+    put(sa, r, 3, f'=IF({has},{tx("ST_DATE")},"")', F_CALC, "dd-mmm-yyyy")
+    put(sa, r, 4, f'=IF({has},IF({tx("ST_DATA")}="EXAMPLE","EXAMPLE",{tx("ST_RESULT")}),"NO TEST")', F_CALC).alignment = CTR
+    for c_, key, fm in ((5, "ST_II", "0.0"), (6, "ST_IIPM", "0.0"), (7, "ST_PRES", "#,##0"), (8, "ST_PRPM", "0")):
+        put(sa, r, c_, f'=IF({has},{tx(key)},"")', F_CALC, fm)
+    pd_ = f"SUMPRODUCT(MAX({a}*({tl('ST_OKD')}<N({tx('ST_OKD')}))*{tl('ST_OKD')}))"
+    pr_ = f"SUMPRODUCT({a}*({tl('ST_OKD')}=$U{r})*{tl('ST_NO')})"
+    put(sa, r, 21, f"=IF({has},{pd_},0)", F_N, "0")
+    put(sa, r, 9, f'=IF($U{r}>0,INDEX({tl("ST_II")},{pr_}),"")', F_CALC, "0.0")
+    put(sa, r, 10, f'=IF(ISNUMBER(I{r}),E{r}/I{r}-1,"")', F_CALC, "+0%;-0%;0%")
+    put(sa, r, 11, f'=IF(ISNUMBER(I{r}),IF(AND(ISNUMBER(F{r}),ISNUMBER(INDEX({tl("ST_IIPM")},{pr_}))),IF(ABS(E{r}-I{r})>SQRT(F{r}^2+INDEX({tl("ST_IIPM")},{pr_})^2),"YES","no"),""),"")', F_CALC).alignment = CTR
+    put(sa, r, 12, f"={wref('PRES', wr)}", F_LINK, "#,##0")
+    put(sa, r, 13, f'=IF(ISNUMBER(G{r}),G{r}-L{r},"")', F_CALC, "+#,##0;-#,##0;0")
+    put(sa, r, 14, f"={cref('II_CAL', cr)}", F_LINK, "0.0")
+    PH, KF = cref("PH", cr), cref("KFRIC", cr)
+    put(sa, r, 15, f'=IF(AND(ISNUMBER(E{r}),ISNUMBER({KF})),{model_rate(f"E{r}", KF, f"($B$7+{PH}-G{r})")},"")', F_CALC, "#,##0")
+    put(sa, r, 16, f'=IF(AND(ISNUMBER(N{r}),ISNUMBER({KF})),{model_rate(f"N{r}", KF, f"($B$7+{PH}-L{r})")},"")', F_CALC, "#,##0")
+    put(sa, r, 17, f'=IF(AND(ISNUMBER(O{r}),ISNUMBER(P{r})),O{r}-P{r},"")', F_CALC, "+#,##0;-#,##0;0")
+    put(sa, r, 18, f'=IF({has},{tx("ST_FWHP")},"")', F_CALC, "0")
+    put(sa, r, 19, f'=IF(D{r}="NO TEST","",IF(D{r}="EXAMPLE","Example data: replace with a real test",IF(D{r}<>"GOOD","Weak test: do not change inputs on this alone",'
+                   f'IF(ABS(M{r})<=H{r},"Reservoir pressure agrees with Wells!PRES","Set Wells!PRES to "&ROUND(G{r},0)&" (now "&ROUND(L{r},0)&"), recalibrate"))))', F_CALC).alignment = Alignment(indent=1)
+    sa.row_dimensions[r].height = 18
+note(sa, f"A{W1 + 1}", "Orange rate = the IWHP in B7 is above the highest IWHP tested without a fracture opening, so the straight-line model no longer applies there. "
+                       "'Clear change' = the II change is larger than both uncertainties together.")
+chip_if(sa, f"O{W0}:O{W1}", f"AND(ISNUMBER(O{W0}),ISNUMBER(R{W0}),$B$7>N(R{W0}))", SERIOUS)
+for rg in (f"D{W0}:D{W1}", f"D{T0}:D{T1}"):
+    for v_, st_ in (("GOOD", GOOD), ("WEAK", WARN), ("TOO FEW STEPS", WARN), ("NOT POSSIBLE", BAD), ("EXAMPLE", ("E8EFFD", "1D4ED8")), ("NO TEST", NEUTRAL)):
+        chip(sa, rg, v_, st_)
+chip(sa, f"K{W0}:K{W1}", "YES", WARN)
+
+heading(sa, TT, "2.  All tests", 1, SW)
+for c1, c2, t in ((1, 6, "Test"), (7, 11, "Straight line through the steps"), (12, 16, "Fracture opening"), (17, 19, ""), (20, 27, "PROSPER (macro 'SRIT in PROSPER')"), (28, 37, "Working columns")):
+    group(sa, TT + 1, c1, c2, t)
+for j, (k, h, f_) in enumerate(STC, 1):
+    hdr(sa, TT + 2, j, h)
+    c = sa.cell(TK, j, k)
+    c.font, c.fill, c.alignment = F_KEY, FILL_KEY, Alignment(horizontal="center")
+sa.row_dimensions[TT + 2].height = 58
+for n in range(NST):
+    r = T0 + n
+    V = {k: f"${a}{r}" for k, a in TC.items()}
+    k_ = V["ST_NO"]
+    fit = f"{sr('SD_TEST')},{k_},{sr('SD_STATUS')},\"fit\""
+    abv = f"{sr('SD_TEST')},{k_},{sr('SD_STATUS')},\"above fracture\""
+    on = f'{V["ST_WELL"]}=""'
+    nf, sx, sy, sxx, sxy, syy, b_, se = (V[x] for x in ("ST_NFIT", "ST_SX", "ST_SY", "ST_SXX", "ST_SXY", "ST_SYY", "ST_SLOPE", "ST_SE"))
+    den = f"({nf}*{sxx}-{sx}^2)"
+    wx = f"MATCH({V['ST_WELL']},Wells!$B$6:$B${LASTW},0)"
+    F = {
+        "ST_WELL": f'=IFERROR(INDEX({sr("SD_WELL")},MATCH({k_},{sr("SD_TEST")},0)),"")',
+        "ST_DATE": f'=IFERROR(INDEX({sr("SD_DATE")},MATCH({k_},{sr("SD_TEST")},0)),"")',
+        "ST_NO": n + 1,
+        "ST_N": f'=IF({on},"",COUNTIFS({sr("SD_TEST")},{k_},{sr("SD_OK")},1))',
+        "ST_NFIT": f'=IF({on},"",COUNTIFS({fit}))',
+        "ST_BRK": f"=SUMPRODUCT(MAX(({sr('SD_TEST')}={k_})*{sr('SD_BRK')}))",
+        "ST_SX": f'=IF({on},"",SUMIFS({sr("SD_RATE")},{fit}))', "ST_SY": f'=IF({on},"",SUMIFS({sr("SD_PWF")},{fit}))', "ST_SXX": f'=IF({on},"",SUMIFS({sr("SD_Q2")},{fit}))',
+        "ST_SXY": f'=IF({on},"",SUMIFS({sr("SD_QP")},{fit}))', "ST_SYY": f'=IF({on},"",SUMIFS({sr("SD_P2")},{fit}))',
+        "ST_SLOPE": f'=IF({on},"",IF({nf}>=2,IF({den}>0,({nf}*{sxy}-{sx}*{sy})/{den},""),""))',
+        "ST_SE": f'=IF(ISNUMBER({b_}),IF({nf}>=3,SQRT(MAX(0,{syy}-({sy}-{b_}*{sx})/{nf}*{sy}-{b_}*{sxy})/({nf}-2)),""),"")',
+        "ST_II": f'=IF(AND(ISNUMBER({b_}),N({nf})>=3),IF({b_}>0,1/{b_},""),"")',
+        "ST_IIPM": f'=IF(ISNUMBER({V["ST_II"]}),TINV(0.05,{nf}-2)*{se}*SQRT({nf}/{den})*{V["ST_II"]}^2,"")',
+        "ST_PRES": f'=IF(ISNUMBER({V["ST_II"]}),({sy}-{b_}*{sx})/{nf},"")',
+        "ST_PRPM": f'=IF(ISNUMBER({V["ST_II"]}),TINV(0.05,{nf}-2)*{se}*SQRT({sxx}/{den}),"")',
+        "ST_MISS": f'=IF(ISNUMBER({V["ST_II"]}),{se},"")',
+        "ST_RESULT": f'=IF({on},"",IF({nf}<3,"TOO FEW STEPS",IF(NOT(ISNUMBER({V["ST_II"]})),"NOT POSSIBLE",IF({V["ST_PRPM"]}<=$B$6,"GOOD","WEAK"))))',
+        "ST_GAUGE": f'=IF({on},"",IFERROR(AVERAGEIFS({sr("SD_DIFF")},{sr("SD_TEST")},{k_},{sr("SD_OK")},1),""))',
+        "ST_OKD": f'=IF(ISNUMBER({V["ST_II"]}),{V["ST_DATE"]},0)',
+        "ST_SEQ": f'=IF({V["ST_OKD"]}>0,{wx}*1000+COUNTIFS({tl("ST_WELL")},{V["ST_WELL"]},{tl("ST_OKD")},">0",{tl("ST_OKD")},"<"&{V["ST_OKD"]})+1,"")',
+        "ST_LATEST": f'=IF({V["ST_OKD"]}>0,IF({V["ST_OKD"]}=SUMPRODUCT(MAX(({tl("ST_WELL")}={V["ST_WELL"]})*{tl("ST_OKD")})),"YES","no"),"")',
+        "ST_DATA": f'=IF({on},"",IF(COUNTIFS({sr("SD_TEST")},{k_},{sr("SD_NOTE")},"EXAMPLE*")>0,"EXAMPLE","real"))',
+        "ST_SIGNOW": f'=IF(ISNUMBER({V["ST_II"]}),{_cx("CAL_SIG_NOW")},{wx})&"|PI="&{_cx("PI_PUSH")},{wx})&"|"&{_cx("PI_STATE")},{wx})&"|II="&{V["ST_II"]}&"|P="&{V["ST_PRES"]}'
+                     f'&"|"&SUMIFS({sr("SD_WHP")},{sr("SD_TEST")},{k_},{sr("SD_OK")},1)&"|"&SUMIFS({sr("SD_WHT")},{sr("SD_TEST")},{k_},{sr("SD_OK")},1),"")',
+        "ST_STATE": f'=IF({V["ST_RUN"]}="",IF({on},"","NOT RUN"),IF({V["ST_SIG"]}<>{V["ST_SIGNOW"]},"STALE",IF(LEFT({V["ST_RUN"]},7)="Stopped","FAILED","OK")))',
+        "ST_E_NOW": f'=IF({V["ST_STATE"]}="OK",IFERROR((SUMIFS({sr("SD_E_NOW")},{fit},{sr("SD_E_NOW")},">0")-SUMIFS({sr("SD_E_NOW")},{fit},{sr("SD_E_NOW")},"<0"))/SUMPRODUCT(({sr("SD_TEST")}={k_})*({sr("SD_STATUS")}="fit")*ISNUMBER({sr("SD_E_NOW")})),""),"")',
+        "ST_E_SRIT": f'=IF({V["ST_STATE"]}="OK",IFERROR((SUMIFS({sr("SD_E_SRIT")},{fit},{sr("SD_E_SRIT")},">0")-SUMIFS({sr("SD_E_SRIT")},{fit},{sr("SD_E_SRIT")},"<0"))/SUMPRODUCT(({sr("SD_TEST")}={k_})*({sr("SD_STATUS")}="fit")*ISNUMBER({sr("SD_E_SRIT")})),""),"")',
+    }
+    # steps in rate order: test*100 + position
+    pos = lambda key, i_: f"INDEX({sr(key)},MATCH({k_}*100+{i_},{sr('SD_ORD')},0))"
+    F["ST_QMAX"] = f'=IF({on},"",IF(N({V["ST_N"]})>0,{pos("SD_RATE", V["ST_N"])},""))'
+    opened = f'AND(N({nf})>0,N({V["ST_BRK"]})>0)'
+    F["ST_FLO"] = f'=IF({opened},{pos("SD_PWF", nf)},"")'
+    F["ST_FHI"] = f'=IF({opened},{pos("SD_PWF", nf + "+1")},"")'
+    F["ST_FWHP"] = f'=IF(N({nf})>0,IF(ISNUMBER({pos("SD_WHP", nf)}),{pos("SD_WHP", nf)},""),"")'
+    F["ST_FGR"] = f'=IF(N({nf})>0,({pos("SD_PWF", nf)}+14.7)/{_wx("TVD_PERF")},{wx}),"")'
+    for j, (k, h, f_) in enumerate(STC, 1):
+        c = put(sa, r, j, F.get(k), F_LINK if k not in F else F_N if j > 25 else F_CALC, f_, border=ROWLINE)
+        if k in ("ST_NO", "ST_RESULT", "ST_N", "ST_NFIT", "ST_LATEST", "ST_DATA", "ST_STATE"):
+            c.alignment = Alignment(horizontal="center")
+        elif k in ("ST_SIG", "ST_SIGNOW"):
+            c.alignment = Alignment(horizontal="fill")
+chip(sa, f"{TC['ST_LATEST']}{T0}:{TC['ST_LATEST']}{T1}", "YES", GOOD)
+chip(sa, f"{TC['ST_DATA']}{T0}:{TC['ST_DATA']}{T1}", "EXAMPLE", ("E8EFFD", "1D4ED8"))
+for v_, st_ in (("OK", GOOD), ("STALE", SERIOUS), ("FAILED", BAD), ("NOT RUN", NEUTRAL)):
+    chip(sa, f"{TC['ST_STATE']}{T0}:{TC['ST_STATE']}{T1}", v_, st_)
+note(sa, f"A{T1 + 2}", "Fracture columns: with an opening, the BHP between which it happened; the gradient and IWHP are those of the highest step still on the line (the highest step when nothing opened).")
+
+# plot data: #N/A on purpose where there is no point (charts skip it)
+PX = 40
+for j, h in enumerate(("x fit", "Steps on the line", "x above", "Steps above the fracture opening", "x line", "Straight line, slope 1 / II"), PX):
+    hdr(sa, 4, j, h)
+fx, fy = "N($E$5)", f"IF(ISNUMBER(INDEX({tl('ST_PRES')},{_t})),INDEX({tl('ST_PRES')},{_t}),$G$5)"
+for i in range(NSP):
+    r = 5 + i
+    for c_, stt in ((PX, "fit"), (PX + 2, "above fracture")):
+        put(sa, r, c_, f'=IF($L{r}="{stt}",$E{r},{fx})', F_N, "0")
+        put(sa, r, c_ + 1, f'=IF($L{r}="{stt}",$G{r}-{fy},NA())', F_N, "0")
+_ti = lambda key: f"INDEX({tl(key)},{_t})"
+for r, x_ in ((5, "0"), (6, "MAX($E$5:$E$12)")):
+    put(sa, r, PX + 4, f"={x_}", F_N, "0")
+    put(sa, r, PX + 5, f'=IFERROR(IF(ISNUMBER({_ti("ST_II")}),{CL(PX + 4)}{r}/{_ti("ST_II")},0),0)', F_N, "0")
+sc_ = ScatterChart()
+sc_.title, sc_.x_axis.title, sc_.y_axis.title = "Selected test: BHP above reservoir pressure", "Rate (bbl/d)", "BHP minus reservoir pressure (psi)"
+for xc, r1, kind, colr, sz in ((PX + 4, 6, "line", MUTED, 1.5), (PX + 2, 4 + NSP, "marker", "F47230", 9), (PX, 4 + NSP, "marker", "257DE0", 9)):
+    s_ = Series(Reference(sa, min_col=xc + 1, min_row=4, max_row=r1), Reference(sa, min_col=xc, min_row=5, max_row=r1), title_from_data=True)
+    style_series(s_, kind, colr, sz)
+    sc_.series.append(s_)
+sc_.x_axis.scaling.min = 0
+sc_.y_axis.scaling.min = 0
+sa.conditional_formatting.add(f"{CL(PX)}5:{CL(PX + 5)}12", FormulaRule(formula=[f"ISNA({CL(PX)}5)"], font=Font(name=FONT, color="E3E8EF")))
+sc_.height, sc_.width = 9.2, 13.5
+chart_style(sc_)
+sc_.x_axis.number_format = sc_.y_axis.number_format = "#,##0"
+sc_.roundedCorners = False
+sc_.title.overlay = sc_.x_axis.title.overlay = sc_.y_axis.title.overlay = sc_.legend.overlay = False
+sc_.x_axis.delete = sc_.y_axis.delete = False
+sa.add_chart(sc_, "M4")
+bar_chart(sa, "Selected test: measured rate and PROSPER", "S4", Reference(sa, min_col=4, min_row=5, max_row=4 + NSP),
+          [(Reference(sa, min_col=5, min_row=4, max_row=4 + NSP), INK), (Reference(sa, min_col=10, min_row=4, max_row=4 + NSP), "F47230"), (Reference(sa, min_col=11, min_row=4, max_row=4 + NSP), "257DE0")],
+          "Rate (bbl/d)", "#,##0", w=17, h=9.2, zero=True)
+sa.freeze_panes = "B4"
+finish(sa, 90)
+
+# ---------------------------------------------------------------- SRIT_Trend: every test of every well in time order (10 years and more)
+NK = 30                                               # tests per well (two a year = 15 years)
+st_ = wb.create_sheet("SRIT_Trend")
+TW = 21
+band(st_, "SRIT trend  \u00b7  injectivity of every test over the years", TW)
+note(st_, "A2", "Every usable test from SRIT_Analysis in date order. Each test has its own reservoir pressure, so a change of reservoir pressure is not mistaken for a change of II.")
+for c_ in range(1, TW + 1):
+    st_.column_dimensions[CL(c_)].width = 11.5
+st_.column_dimensions["A"].width = 15
+_tk = lambda key: f"INDEX({tl(key).replace('$' + TC[key], 'SRIT_Analysis!$' + TC[key], 1)}"
+
+
+def decimal_year(e):
+    """2017.04 = mid January 2017: whole numbers on a chart axis are then the first day of each year."""
+    return f"YEAR({e})+({e}-DATE(YEAR({e}),1,1))/366"
+
+
+# rows of the sheet: selected well table + charts, trend by well, one small chart per well, then the matrices the charts read
+S0_, S1_ = 7, 6 + NK
+R_H = S1_ + 3                                         # trend by well
+R0_, R1_ = R_H + 3, R_H + 2 + NW
+CH_ = R1_ + 4                                         # small charts
+NCOL, CHH = 4, 13                                     # charts per row, rows per chart
+M_H = CH_ + 2 + CHH * ((NW + NCOL - 1) // NCOL) + 1   # matrices
+MAT = {}
+for i, key in enumerate(("DATE", "II", "PM", "PRES", "PRPM", "ROW", "CHG", "X", "Y")):
+    MAT[key] = M_H + 3 + i * (NW + 3)
+
+
+def mat(key, n, k=None):
+    r = MAT[key] + 1 + n
+    return f"$B{r}:${CL(1 + NK)}{r}" if k is None else f"{CL(2 + k)}{r}"
+
+
+heading(st_, M_H, "Working tables (read by the charts and tables above)", 1, 1 + NK)
+TITLES = {"DATE": ("Test date", "dd-mmm-yyyy"), "II": ("II (bbl/d/psi)", "0.0"), "PM": ("II \u00b1 (95 %)", "0.0"), "PRES": ("Reservoir pressure (psig)", "#,##0"),
+          "PRPM": ("Reservoir pressure \u00b1 (95 %)", "0"), "ROW": ("Test no.", "0"), "CHG": ("II against the test before", "+0%;-0%;0%"), "X": ("Chart: year", "0.00"), "Y": ("Chart: II (#N/A = no point)", "0.0")}
+for key, r0 in MAT.items():
+    hdr(st_, r0, 1, TITLES[key][0])
+    for k in range(NK):
+        hdr(st_, r0, 2 + k, k + 1)
+for n, w in enumerate(water_wells):
+    for key, r0 in MAT.items():
+        put(st_, r0 + 1 + n, 1, f"={wref('WELL', WROW[w])}", F_LINK, border=NOB)
+    for k in range(NK):
+        put(st_, MAT["ROW"] + 1 + n, 2 + k, f'=IFERROR(MATCH({(n + 1) * 1000 + k + 1},{tr("ST_SEQ")},0),"")', F_N, "0", border=NOB)
+        row_ = mat("ROW", n, k)
+        for key, src in (("DATE", "ST_DATE"), ("II", "ST_II"), ("PM", "ST_IIPM"), ("PRES", "ST_PRES"), ("PRPM", "ST_PRPM")):
+            put(st_, MAT[key] + 1 + n, 2 + k, f'=IF(ISNUMBER({row_}),INDEX({tr(src)},{row_}),"")', F_N, TITLES[key][1], border=NOB)
+        put(st_, MAT["CHG"] + 1 + n, 2 + k, None if k == 0 else f'=IF(ISNUMBER({mat("II", n, k)}),{mat("II", n, k)}/{mat("II", n, k - 1)}-1,"")', F_N, TITLES["CHG"][1], border=NOB)
+        put(st_, MAT["X"] + 1 + n, 2 + k, "=" + decimal_year(f'IF(ISNUMBER({mat("DATE", n, k)}),{mat("DATE", n, k)},IF(COUNT({mat("DATE", n)})>0,MAX({mat("DATE", n)}),Daily_Monitor!$A${R0}))'), F_N, TITLES["X"][1], border=NOB)
+        put(st_, MAT["Y"] + 1 + n, 2 + k, f'=IF(ISNUMBER({mat("II", n, k)}),{mat("II", n, k)},NA())', F_N, "0.0", border=NOB)
+st_.conditional_formatting.add(f"B{MAT['Y'] + 1}:{CL(1 + NK)}{MAT['Y'] + NW}", FormulaRule(formula=[f"ISNA(B{MAT['Y'] + 1})"], font=Font(name=FONT, color="E3E8EF")))
+
+# ---- selected well
+put(st_, 4, 1, "Well", F_B)
+put(st_, 4, 2, "=Control!$C$18", F_LINK, None, FILL_IN).alignment = CTR
+note(st_, "C4", "Follows Control!C18. Pick another well here to look at it without changing Control.")
+d_ = DataValidation(type="list", formula1=f"=Wells!$B$6:$B${5 + NW}")
+st_.add_data_validation(d_)
+d_.add("B4")
+for j, h in enumerate(("Test date", "Result", "II (bbl/d/psi)", "\u00b1 (95 %)", "Against first test", "Against test before", "Reservoir pressure (psig)", "\u00b1 (95 %)", "Highest IWHP without opening", "Fracture opened above BHP"), 1):
+    hdr(st_, 6, j, h)
+st_.row_dimensions[6].height = 44
+_wn = f"MATCH($B$4,$A${MAT['ROW'] + 1}:$A${MAT['ROW'] + NW},0)"
+for k in range(NK):
+    r = S0_ + k
+    pick = lambda key: f"INDEX(${CL(2 + k)}${MAT[key] + 1}:${CL(2 + k)}${MAT[key] + NW},{_wn})"
+    row_ = pick("ROW")
+    has = f"ISNUMBER({row_})"
+    put(st_, r, 1, f'=IF({has},{pick("DATE")},"")', F_CALC, "dd-mmm-yyyy").alignment = CTR
+    put(st_, r, 2, f'=IF({has},IF(INDEX({tr("ST_DATA")},{row_})="EXAMPLE","EXAMPLE",INDEX({tr("ST_RESULT")},{row_})),"")', F_CALC).alignment = CTR
+    put(st_, r, 3, f'=IF({has},{pick("II")},"")', F_B, "0.0")
+    put(st_, r, 4, f'=IF({has},{pick("PM")},"")', F_CALC, "0.0")
+    put(st_, r, 5, None if k == 0 else f'=IF({has},C{r}/$C${S0_}-1,"")', F_CALC, "+0%;-0%;0%")
+    put(st_, r, 6, None if k == 0 else f'=IF({has},C{r}/C{r - 1}-1,"")', F_CALC, "+0%;-0%;0%")
+    put(st_, r, 7, f'=IF({has},{pick("PRES")},"")', F_CALC, "#,##0")
+    put(st_, r, 8, f'=IF({has},{pick("PRPM")},"")', F_CALC, "0")
+    put(st_, r, 9, f'=IF({has},INDEX({tr("ST_FWHP")},{row_}),"")', F_CALC, "0")
+    put(st_, r, 10, f'=IF({has},INDEX({tr("ST_FLO")},{row_}),"")', F_CALC, "#,##0")
+    # chart columns, far right
+    for c_, v, fm in ((40, f"=INDEX(${CL(2 + k)}${MAT['X'] + 1}:${CL(2 + k)}${MAT['X'] + NW},{_wn})", "0.00"), (41, f"=IF(ISNUMBER(C{r}),C{r},NA())", "0.0"), (42, f"=N(D{r})", "0.0"),
+                      (43, f"=IF(ISNUMBER(G{r}),G{r},NA())", "0"), (44, f"=N(H{r})", "0")):
+        put(st_, r, c_, v, F_N, fm, border=NOB)
+for c_, h in ((40, "Year"), (41, "II of each SRIT (\u00b1 95 %)"), (42, "\u00b1"), (43, "Reservoir pressure of each SRIT (\u00b1 95 %)"), (44, "\u00b1")):
+    hdr(st_, 6, c_, h, 12)
+hdr(st_, 6, 46, "Year", 12)
+hdr(st_, 6, 47, "Wells!PRES (one value for all dates)", 12)
+for r, f_ in ((7, "MIN"), (8, "MAX")):
+    put(st_, r, 46, f"={f_}($AN${S0_}:$AN${S1_})", F_N, "0.00", border=NOB)
+    put(st_, r, 47, f"=INDEX(Wells!${CL(WK['PRES'])}$6:${CL(WK['PRES'])}${LASTW},MATCH($B$4,Wells!$B$6:$B${LASTW},0))", F_N, "0", border=NOB)
+st_.conditional_formatting.add(f"AO{S0_}:AR{S1_}", FormulaRule(formula=[f"ISNA(AO{S0_})"], font=Font(name=FONT, color="E3E8EF")))
+for v_, stl in (("GOOD", GOOD), ("WEAK", WARN), ("EXAMPLE", ("E8EFFD", "1D4ED8"))):
+    chip(st_, f"B{S0_}:B{S1_}", v_, stl)
+zebra(st_, f"A{S0_}:J{S1_}")
+
+
+def date_chart(title, anchor, series, ytitle, w, h, small=False):
+    """Scatter against real dates. series = [(x col, y col, first row, last row, colour, error column or None, marker size)]; rows or matrix rows."""
+    c = ScatterChart()
+    c.title, c.y_axis.title = title, None if small else ytitle
+    for x, y, colr, err, ms, dash, ttl in series:
+        s_ = Series(y, x, title=ttl)
+        s_.marker.symbol = "circle" if ms else "none"
+        if ms:
+            s_.marker.size = ms
+            s_.marker.graphicalProperties = GraphicalProperties(solidFill=colr)
+            s_.marker.graphicalProperties.line.solidFill = colr
+        s_.graphicalProperties.line.solidFill = colr
+        s_.graphicalProperties.line.width = int(1.5 * 12700)
+        if dash:
+            s_.graphicalProperties.line.dashStyle = "dash"
+        s_.smooth = False
+        if err is not None:
+            src = NumDataSource(numRef=NumRef(f=err))
+            s_.errBars = ErrorBars(errDir="y", errBarType="both", errValType="cust", plus=src, minus=src, noEndCap=False)
+            s_.errBars.spPr = GraphicalProperties(ln=LineProperties(solidFill="9AA7B8"))
+        c.series.append(s_)
+    c.height, c.width = h, w
+    chart_style(c)
+    c.x_axis.number_format, c.y_axis.number_format = "0", "#,##0"
+    c.x_axis.majorUnit = 2 if small else 1
+    c.y_axis.scaling.min = 0
+    c.roundedCorners = False
+    c.title.overlay = c.legend.overlay = False
+    if small:
+        c.title.tx.rich.p[0].r[0].rPr = CharacterProperties(sz=1100, b=True) if c.title.tx and c.title.tx.rich and c.title.tx.rich.p[0].r else None
+        c.legend = None
+    else:
+        c.y_axis.title.overlay = False
+    c.x_axis.delete = c.y_axis.delete = False
+    st_.add_chart(c, anchor)
+    return c
+
+
+rf_ = lambda c_: Reference(st_, min_col=c_, min_row=S0_, max_row=S1_)
+date_chart("Selected well: II of each SRIT", "L4", [(rf_(40), rf_(41), "257DE0", f"'SRIT_Trend'!$AP${S0_}:$AP${S1_}", 8, False, "II (\u00b1 95 %)")], "II (bbl/d/psi)", 24, 9.2)
+_pc = date_chart("Selected well: reservoir pressure of each SRIT", "L23",
+                 [(rf_(40), rf_(43), "00B894", f"'SRIT_Trend'!$AR${S0_}:$AR${S1_}", 8, False, "Reservoir pressure (\u00b1 95 %)"),
+                  (Reference(st_, min_col=46, min_row=7, max_row=8), Reference(st_, min_col=47, min_row=7, max_row=8), MUTED, None, 0, True, "Wells!PRES (one value for all dates)")],
+                 "Reservoir pressure (psig)", 24, 9.2)
+_pc.y_axis.scaling.min = None                          # pressures far from zero: let the axis follow the data
+
+# ---- trend by well
+heading(st_, R_H, "Trend by well", 1, TW)
+for c1, c2, t in ((1, 2, ""), (3, 6, "II (bbl/d/psi)"), (7, 10, "Trend"), (11, 13, "Largest drop between two tests"), (14, 16, "Reservoir pressure (psig)"), (17, 21, "")):
+    group(st_, R_H + 1, c1, c2, t)
+for j, h in enumerate(("Well", "Usable tests", "First", "Latest", "Change", "Highest", "First test", "Latest test", "II change per year", "Clear trend?", "Drop", "After test of", "Seen in test of", "First", "Latest", "Change", "Remark"), 1):
+    hdr(st_, R_H + 2, j, h)
+for c_ in range(18, TW + 1):
+    hdr(st_, R_H + 2, c_, None)
+st_.row_dimensions[R_H + 2].height = 32
+for n, w in enumerate(water_wells):
+    r = R0_ + n
+    dd, ii_, pp, cg = (mat(k, n) for k in ("DATE", "II", "PRES", "CHG"))
+    cn = f"$B{r}"
+    put(st_, r, 1, f"={wref('WELL', WROW[w])}", F_LINK)
+    put(st_, r, 2, f"=COUNT({ii_})", F_CALC, "0").alignment = CTR
+    at = lambda rng, i_: f"INDEX({rng},{i_})"
+    put(st_, r, 3, f'=IF({cn}>0,{at(ii_, 1)},"")', F_CALC, "0.0")
+    put(st_, r, 4, f'=IF({cn}>0,{at(ii_, cn)},"")', F_B, "0.0")
+    put(st_, r, 5, f'=IF({cn}>1,D{r}/C{r}-1,"")', F_CALC, "+0%;-0%;0%")
+    put(st_, r, 6, f'=IF({cn}>0,MAX({ii_}),"")', F_CALC, "0.0")
+    put(st_, r, 7, f'=IF({cn}>0,{at(dd, 1)},"")', F_CALC, "mmm-yyyy")
+    put(st_, r, 8, f'=IF({cn}>0,{at(dd, cn)},"")', F_CALC, "mmm-yyyy")
+    put(st_, r, 9, f'=IF({cn}>2,SLOPE({ii_},{dd})*365.25/AVERAGE({ii_}),"")', F_CALC, "+0.0%;-0.0%;0.0%")
+    put(st_, r, 10, f'=IF({cn}>3,IF(ABS(SLOPE({ii_},{dd}))>TINV(0.05,{cn}-2)*STEYX({ii_},{dd})/SQRT(DEVSQ({dd})),IF(I{r}<0,"DECLINING","IMPROVING"),"no clear trend"),IF({cn}=0,"NO TEST","needs 4 tests"))', F_CALC).alignment = CTR
+    put(st_, r, 11, f'=IF({cn}>1,IF(MIN({cg})<0,MIN({cg}),"none"),"")', F_CALC, "+0%;-0%;0%").alignment = Alignment(horizontal="right")
+    put(st_, r, 12, f'=IF(ISNUMBER(K{r}),{at(dd, f"MATCH(K{r},{cg},0)-1")},"")', F_CALC, "mmm-yyyy")
+    put(st_, r, 13, f'=IF(ISNUMBER(K{r}),{at(dd, f"MATCH(K{r},{cg},0)")},"")', F_CALC, "mmm-yyyy")
+    put(st_, r, 14, f'=IF({cn}>0,{at(pp, 1)},"")', F_CALC, "#,##0")
+    put(st_, r, 15, f'=IF({cn}>0,{at(pp, cn)},"")', F_CALC, "#,##0")
+    put(st_, r, 16, f'=IF({cn}>1,O{r}-N{r},"")', F_CALC, "+#,##0;-#,##0;0")
+    put(st_, r, 17, f'=IF({cn}=0,"",IF(COUNTIFS({tr("ST_WELL")},$A{r},{tr("ST_DATA")},"EXAMPLE")>0,"contains EXAMPLE data: clear it on SRIT_Data",IF(COUNTIF({tr("ST_WELL")},$A{r})>{cn},(COUNTIF({tr("ST_WELL")},$A{r})-{cn})&" test(s) without a result","")))', F_N)
+    for c_ in range(18, TW + 1):
+        put(st_, r, c_, None)
+for v_, stl in (("DECLINING", BAD), ("IMPROVING", GOOD), ("no clear trend", NEUTRAL), ("NO TEST", NEUTRAL), ("needs 4 tests", NEUTRAL)):
+    chip(st_, f"J{R0_}:J{R1_}", v_, stl)
+note(st_, f"A{R1_ + 1}", "Clear trend = the slope through all tests is larger than its 95 % uncertainty. Change per year is relative to the average II of the well.")
+heading(st_, CH_, "II of each SRIT, one chart per well (bbl/d/psi, axis from zero)", 1, TW)
+for n, w in enumerate(water_wells):
+    x_ = Reference(st_, min_col=2, max_col=1 + NK, min_row=MAT["X"] + 1 + n)
+    y_ = Reference(st_, min_col=2, max_col=1 + NK, min_row=MAT["Y"] + 1 + n)
+    date_chart(w, f"{CL(1 + 5 * (n % NCOL))}{CH_ + 2 + CHH * (n // NCOL)}", [(x_, y_, "257DE0", None, 6, False, w)], "II", 11.2, 6.3, small=True)
+st_.freeze_panes = "B4"
+finish(st_, 90)
+
 # ---------------------------------------------------------------- 4. Date_Check: PROSPER vs native vs measured at other dates
 # Macro RunOtherDates finds its rows and columns by the grey keys (DC_* = one row per well, PT_* = one row per well and check).
 NC = 6                                                # checks (date windows), shared by all wells
@@ -1919,8 +2439,9 @@ for f_, st_ in (('F4="OK"', (None, "146C2E")), ('LEFT(F4,5)="WARN:"', WARN), ('F
                                                            font=Font(name=FONT, color=st_[1], bold=st_[0] is not None)))
 finish(lg)
 # analysis sheets directly after Calibration: summary, comparison, what-if, sensitivity, plot
-for nm in ("Well_Summary", "Comparison", "What_If", "Date_Check"):
+for nm in ("Well_Summary", "Comparison", "What_If", "SRIT_Analysis", "SRIT_Trend", "Date_Check"):
     wb.move_sheet(nm, wb.sheetnames.index("Sensitivity") - wb.sheetnames.index(nm))
+wb.move_sheet("SRIT_Data", wb.sheetnames.index("Wells") + 1 - wb.sheetnames.index("SRIT_Data"))
 wb.calculation.fullCalcOnLoad = True
 wb.save(OUT)
 print("saved", OUT, "wells", len(wells), "days", NDAY, "blocks", BLOCK)
