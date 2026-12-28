@@ -1,4 +1,4 @@
-# RLIC injector well model: Excel ↔ PROSPER (OpenServer), V7
+# RLIC injector well model: Excel ↔ PROSPER (OpenServer), V8
 
 V3 is the corrected standalone baseline, built before any HTML integration. V2 fixed the first audit (BUG-01 to BUG-20). V3 fixes the second audit (V2-01 to V2-09), which includes the RLIC choke-based day rules. See [What changed in V3](#what-changed-in-v3) and [What changed in V2](#what-changed-in-v2).
 
@@ -9,7 +9,7 @@ V3 is the corrected standalone baseline, built before any HTML integration. V2 f
 | `tools/build_workbook.py` | Regenerates the workbook from a status file: `python tools/build_workbook.py data/RLIC_status_3y.xlsx RLIC_Prosper_Well_Model.xlsx` |
 | `tools/add_cached_values.py` | Run after the build: `python tools/add_cached_values.py RLIC_Prosper_Well_Model.xlsx`. LibreOffice (headless) calculates a copy of the workbook, and the results are stored in the formula cells. Protected View and file previews then show numbers, and Excel still recalculates on open. |
 | `data/RLIC_status_3y.xlsx` | Source status data. It is DUMMY synthetic data for 15 wells (13 water injectors and 2 acid-gas injectors), covering 15-Oct-2023 to 14-Oct-2026. |
-| `tests/` | `python3 tests/run_all.py RLIC_Prosper_Well_Model.xlsx vba/RLIC_Prosper_Link.bas /tmp/rlic_test` runs the real VBA in LibreOffice (VBA compatibility mode) against a mock OpenServer object, in independent parts at the same time. `python3 tests/check_tables.py RLIC_Prosper_Well_Model.xlsx` recalculates Well_Summary, Comparison, What_If and the measured and native side of Date_Check in plain Python and compares every number. `python3 tests/check_srit.py RLIC_Prosper_Well_Model.xlsx /tmp/srit10.xlsx` does the same for the SRIT sheets on a generated ten-year campaign, and `python3 tests/check_limits.py RLIC_Prosper_Well_Model.xlsx /tmp/limits.xlsx` for Operating_Limits and Stimulation with every kind of limit in play. `python3 tests/check_watch.py RLIC_Prosper_Well_Model.xlsx /tmp/watch.xlsx` puts known losses and known tubing friction into a copy and checks Early_Warning and Friction_Match. `python3 tests/check_vba.py vba/RLIC_Prosper_Link.bas` checks the module for undeclared variables. |
+| `tests/` | `python3 tests/run_all.py RLIC_Prosper_Well_Model.xlsx vba/RLIC_Prosper_Link.bas /tmp/rlic_test` runs the real VBA in LibreOffice (VBA compatibility mode) against a mock OpenServer object, in independent parts at the same time. `python3 tests/check_tables.py RLIC_Prosper_Well_Model.xlsx` recalculates Well_Summary, Comparison, What_If and the measured and native side of Date_Check in plain Python and compares every number. `python3 tests/check_srit.py RLIC_Prosper_Well_Model.xlsx /tmp/srit10.xlsx` does the same for the SRIT sheets on a generated ten-year campaign, and `python3 tests/check_limits.py RLIC_Prosper_Well_Model.xlsx /tmp/limits.xlsx` for Operating_Limits and Stimulation with every kind of limit in play. `python3 tests/check_watch.py RLIC_Prosper_Well_Model.xlsx /tmp/watch.xlsx` puts known losses and known tubing friction into a copy and checks Early_Warning and Friction_Match. `python3 tests/check_acidgas.py RLIC_Prosper_Well_Model.xlsx /tmp/ag.xlsx 1` (also 2 and 3) compares the CO2-well sheets with a separate, finer model in plain Python. `python3 tests/check_vba.py vba/RLIC_Prosper_Link.bas` checks the module for undeclared variables. |
 
 ## Set-up (Windows, Excel desktop, PROSPER with an OpenServer licence)
 1. Open the workbook and save it as `.xlsm`.
@@ -26,7 +26,7 @@ V3 is the corrected standalone baseline, built before any HTML integration. V2 f
 
 ## Workbook design
 Every sheet uses the same look. It is built by `tools/build_workbook.py` and changes no cell, row or key that the macros read.
-- **Title band:** each sheet opens with a navy band and a one-line note. Tabs are coloured by role: blue = inputs (Control, Wells, SRIT_Data, Prosper_Map), teal = data and model (Daily_Monitor, Calibration), violet = analysis (Well_Summary, Comparison, What_If, SRIT_Analysis, SRIT_Trend, Operating_Limits, Stimulation, Early_Warning, Friction_Match, Date_Check, Sensitivity, Plot), slate = macro outputs (Prosper_Results, Calibration_History, Prosper_Readback, Log).
+- **Title band:** each sheet opens with a navy band and a one-line note. Tabs are coloured by role: blue = inputs (Control, Wells, SRIT_Data, AG_SRIT_Data, Prosper_Map), teal = data and model (Daily_Monitor, Calibration), violet = analysis (Well_Summary, Comparison, What_If, SRIT_Analysis, SRIT_Trend, Operating_Limits, Stimulation, Acid_Gas_EOS, AG_SRIT, Early_Warning, Friction_Match, Date_Check, Sensitivity, Plot), slate = macro outputs (Prosper_Results, Calibration_History, Prosper_Readback, Log).
 - **Tables:** light headers with a navy rule, hairline rows, banded rows on the long sheets and no gridlines. Field-key rows are small grey monospace text.
 - **Colour meaning is unchanged:**
   - blue text in a light field = input;
@@ -72,6 +72,8 @@ One test point can't separate injectivity from reservoir pressure. Several rates
 What to keep in mind:
 - The straight line holds only for stabilised steps of about equal length.
 - The calculated BHP uses today's tubing and fluid on Wells for all dates. If a well was recompleted, use gauge BHP for the older tests.
+- **Surface readings only:** leave the gauge columns G and J empty. Friction is then calculated, not measured. If it is really 20 % higher, II comes out 3 to 5 % too low and reservoir pressure about 4 psi too low; at 40 % higher, 7 to 9 % and 9 psi.
+- CO2 wells have their own sheets: AG_SRIT_Data and AG_SRIT.
 
 ## Operating limits (Operating_Limits)
 The highest rate and IWHP each well may use. The maximum IWHP is filled in as given by RLIC: **600 psig for water injectors (C6)** and **1,600 psig for the CO2 wells XX-3 and XX-4 (C9)**. A value per well overrides it. **Still to type: the fracture gradient** (C5 for water injectors, per well for the CO2 wells). It is never assumed: until it is known, a well shows LIMITS MISSING and gets no allowed rate. Meanwhile the sheet says from which gradient up 600 psig is safe.
@@ -81,7 +83,41 @@ The highest rate and IWHP each well may use. The maximum IWHP is filled in as gi
 - Velocity limit = C / √density (API RP 14E, C in C8, 100, assumed). A maximum rate per well is optional.
 - The allowed rate is the lowest of these, at today's II and reservoir pressure. `Limited by` names the one that governs.
 - History counts every day with injection above a limit, outlier days included, because pressure spikes are exactly what QC removes elsewhere. It applies today's limits to all dates.
-- Acid-gas wells: the native model does not apply, so they show RUN PROSPER until the macro has run.
+- CO2 wells: rate and BHP come from the equation of state on Acid_Gas_EOS, in MMscf/d. PROSPER's result stands beside them, as for the water wells. The erosional velocity is shown on Acid_Gas_EOS but does not limit the gas wells.
+
+## Acid-gas wells (Acid_Gas_EOS)
+BHP, temperature and II of XX-3 and XX-4 from the wellhead readings, without PROSPER.
+
+- **Fluid:** Peng-Robinson with the density-dependent volume correction of Abudour et al., viscosity after Lohrenz-Bray-Clark. CO2 and H2S come from Wells. The rest is split into CH4 and C2H6 so that the gas gravity on Wells is met. If no split can meet it, the sheet says which gravity the composition gives.
+- **Wellbore:** pressure and energy balance from the wellhead to mid-perf. The gas warms by compression, from 100 to 145 °F for XX-3. In PROSPER that needs the `Enthalpy Balance` temperature model.
+- **II:** rate over pressure difference, with the change of density and viscosity in the reservoir taken into account.
+- **Tables:** test point, rate at each IWHP, effect of wellhead temperature and of composition, depth profile, phase check, and the component list for PROSPER's equation-of-state input.
+- **PROSPER beside it:** after `Run at test IWHP`, the BHP of both models is compared at PROSPER's own rate. `AGREES` = within 75 psi (assumed).
+
+**How accurate is it?** Compared with the CoolProp reference equations for 60 % CO2, 30 % H2S: BHP is 15 to 55 psi high at 90 to 100 °F, and about 150 psi high at 110 °F and 1,200 psig, close to the critical point. A BHP that is 33 psi high makes II about 9 % too low when BHP is only 377 psi above reservoir pressure, as for XX-3 now. A step-rate test does not remove this: see AG_SRIT below. It has not been compared with a real gauge or with real PROSPER.
+
+**What matters most is the wellhead temperature.** At 1,198 psig and 100 °F, 1 °F moves the calculated BHP by 53 to 58 psi; at 1,600 psig by 18 to 19 psi. Status `SENSITIVE` = more than 20 psi per °F (assumed).
+
+**Two phases:** the wellbore calculation assumes one phase. `One phase at any temperature above` is the highest pressure with two phases near the temperatures of table 6, plus 75 psi. The margin was checked on eight gases, where the scan was at most 46 psi below the true limit. Reaching two phases at low rates also makes the readings useless for a test.
+
+Not covered: water and hydrates, corrosion, air or nitrogen in the gas.
+
+## Acid-gas step-rate tests (AG_SRIT_Data, AG_SRIT)
+Paste date, step, rate (MMscf/d), IWHP and **wellhead temperature of each step** into AG_SRIT_Data, columns A to H. The BHP of each step comes from the equation of state, and a straight line gives II and reservoir pressure.
+
+Every test is calculated twice: as typed, and with the wellhead 1 °F warmer (B5, assumed). The result says whether the test can be used:
+
+| Result | Meaning |
+|---|---|
+| GOOD | Usable. |
+| WEAK | Too much scatter for a reservoir pressure within 100 psi (B6) or an II within 50 %. |
+| TEMPERATURE-SENSITIVE | 1 °F moves reservoir pressure by more than 100 psi or II by more than 25 %. Not used. |
+| 2 PHASES POSSIBLE | A step lies below the one-phase pressure. Not used. |
+| NOT POSSIBLE | The line gives no positive II or no reservoir pressure: usually a reading error. |
+
+With the placeholder data, a test at 1,066 to 1,199 psig is useless: 1 °F changes II from 0.062 to 0.038 MMscf/d per psi. The same well tested at 1,283 to 1,571 psig gives a usable result. So run all steps at high IWHP, with a calibrated thermometer.
+
+**Error of the model itself:** a test made with the CoolProp reference equations (II 0.0626, reservoir pressure 1,900 psig, 28 to 36.5 MMscf/d, 90 and 100 °F) came back with reservoir pressure 7 to 24 psi too low, but II 10 to 12 % too low, because the BHP error grows with the rate. Use II mainly to compare one test with the next.
 
 ## Stimulation ranking (Stimulation)
 Ranks the water injectors by what a job adds **within those limits**, on top of what raising IWHP adds without a job.
@@ -114,6 +150,7 @@ Compares the calculated tubing friction with downhole gauges on SRIT_Data. IWHP 
 - Friction of each test against time: scale shows as a rise from test to test. `Use tests since` leaves out tests from before a workover.
 - Expected precision with a 3 psi gauge error and five rates up to 9,000 bbl/d: ± 0.20 with one test, ± 0.11 with two.
 - Nothing on Wells is changed for you, and EXAMPLE rows are ignored.
+- **Surface readings only:** this sheet stays at NO GAUGE DATA, because surface pressures cannot separate friction from II. A quick shut-in can: the last injecting IWHP minus the IWHP read within seconds after the shut-in is the friction in tubing and perforations at that rate. Compare it with column L of SRIT_Data.
 
 **In PROSPER** (`Friction in PROSPER`): reads PROSPER's BHP at the measured rate, IWHP and temperature of each gauge step, with the roughness now and with the roughness that fits. The friction of each is shown against the measured one: 1.00 = agrees, orange = more than 10 % off. PI, reservoir pressure and roughness are put back and read back. Nothing is saved.
 
@@ -196,6 +233,17 @@ At its own test point, a calibrated PROSPER model matches by design. This sheet 
 - **Extend date range to today:** adds empty days up to today.
 - **Log:** every OpenServer call and its status, marked OK, WARN or error. The sheet trims itself to the newest 20,000 entries once it passes 50,000.
 - **Plot:** shows actual rate against the model rate at the measured IWHP, the injectivity ratio and a Hall plot. Use it to spot loss of injectivity.
+
+## What changed in V8
+The macros did not change: `vba/RLIC_Prosper_Link.bas` is the V7 file.
+
+| Item | Change |
+|---|---|
+| Acid_Gas_EOS, AG_Calc | New: equation-of-state model of the CO2 wells. AG_Calc holds its working tables; don't type there. |
+| AG_SRIT_Data, AG_SRIT | New: step-rate tests of the CO2 wells from surface readings, with a check whether each test can be used. |
+| Operating_Limits | CO2 wells now get their own allowed rate and IWHP. Status RUN PROSPER is gone. |
+| Wells | Placeholder reservoir pressure of XX-3 and XX-4 changed from 3,200 to **1,900 psig**. At 3,200 the calculated BHP (about 2,280 psig) would lie below reservoir pressure, so the well could not inject. Both are placeholders: type the real value. |
+| SRIT_Data, SRIT_Analysis, Friction_Match | Notes for tests with surface readings only. |
 
 ## What changed in V7
 | Item | Change |
@@ -280,5 +328,5 @@ At its own test point, a calibrated PROSPER model matches by design. This sheet 
   - The synthetic data has choke = 55 % on every day, so these rules don't change its results.
 - External changes to a `.Out` file are detected from its file time (seconds). A copy that keeps the old file time is not detected.
 - The backup copies `<well>.*` from the model folder. If your PROSPER version keeps a model in files with other names, back those up yourself.
-- The native model covers water injectors only. The AGI wells (XX-3 and XX-4) get QC here and go through PROSPER for modelling. Their rate unit is assumed to be MMscf/d.
+- The native water model covers the water injectors. XX-3 and XX-4 are modelled on Acid_Gas_EOS and in PROSPER; Comparison, What_If, Date_Check, Stimulation and Early_Warning still leave them out. Their rate unit is assumed to be MMscf/d.
 - On the Plot sheet, days that are not OK return `NA()` on purpose, so the charts leave gaps.

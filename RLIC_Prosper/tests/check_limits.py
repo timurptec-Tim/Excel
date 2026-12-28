@@ -122,7 +122,7 @@ for w in water:
     dec = "NO DAMAGE SEEN" if ratio <= 1 else "CHECK LIMITS" if stat == "CHECK LIMITS" else ("POSSIBLE" if ev == "SKIN ONLY" else "CANDIDATE") if qb - q >= SMALL else "NO GAIN"
     near(f"{w} decision", s["SM_DEC"], dec)
     if dec in ("CANDIDATE", "POSSIBLE"): gains[w], tier[w] = qb - q, dec
-near("XX-3 status", (O["XX-3"]["OL_STATUS"], O["XX-3"]["OL_NH"]), ("ABOVE LIMIT", sum(1 for _, q, p in raw["XX-3"] if q and p and p > 1190))); near("XX-4 status", O["XX-4"]["OL_STATUS"], "RUN PROSPER"); near("XX-4 allowed BHP", O["XX-4"]["OL_GLIM"], .75 * 6500 - 14.7 - 100)
+near("XX-3 status", (O["XX-3"]["OL_STATUS"], O["XX-3"]["OL_NH"]), ("ABOVE LIMIT", sum(1 for _, q, p in raw["XX-3"] if q and p and p > 1190))); near("XX-4 status (equation of state: see check_acidgas.py)", (O["XX-4"]["OL_STATUS"], O["XX-4"]["OL_BY"], O["XX-4"]["OL_HA"]), ("OK", "maximum IWHP", 1400)); near("XX-4 allowed BHP", O["XX-4"]["OL_GLIM"], .75 * 6500 - 14.7 - 100)
 top = [r for r in v["Stimulation"].iter_rows(min_row=11, max_row=23, max_col=15, values_only=True)]; order = sorted(gains, key=lambda w: (tier[w] != "CANDIDATE", -gains[w])); total = 0
 for k, w in enumerate(order):
     total += gains[w]; near(f"rank {k + 1}", (top[k][0], top[k][1], top[k][2]), (w, tier[w], k + 1)); near(f"rank {k + 1} adding up", top[k][6], total, abs_=20)

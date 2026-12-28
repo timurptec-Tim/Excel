@@ -145,7 +145,7 @@ got = rows("Daily_Monitor", "E5:G13")
 check("V2-09 RLIC day rules: status / pressure / QC for every rule row", [tuple(g) for g in got] == [e for _, e in rule_cases], [(tuple(g), e) for g, (_, e) in zip(got, rule_cases) if tuple(g) != e])
 rng.setDataArray(b0); doc.calculateAll()
 # SRIT_Analysis and Operating_Limits: the tables end at AK / AQ, those of Early_Warning and Friction_Match at AC31 / AI28; the chart points to the right of them are #N/A on purpose (no point)
-AREA = {"SRIT_Analysis": "A1:AK1300", "Operating_Limits": "A1:AQ1300", "Early_Warning": "A1:AC31", "Friction_Match": "A1:AI28"}
+AREA = {"SRIT_Analysis": "A1:AK1300", "Operating_Limits": "A1:AQ1300", "Early_Warning": "A1:AC31", "Friction_Match": "A1:AI28", "Acid_Gas_EOS": "A1:AB140", "AG_SRIT": "A1:AB100", "AG_Calc": "A1:GZ1400"}
 errs = {sh: errors_in(sh, AREA.get(sh, "A1:FZ1300"))[:120] for sh in ("Control", "Wells", "Daily_Monitor", "Calibration", "Sensitivity", "Prosper_Results", "Prosper_Readback") + NEW_SHEETS}
 inner_ = {"working tables": errors_in("Early_Warning", "A100:AO208")}
 print("   chart points left empty on purpose:", {sh: errors_in(sh, "A1:FZ1300")[:160] for sh in AREA})

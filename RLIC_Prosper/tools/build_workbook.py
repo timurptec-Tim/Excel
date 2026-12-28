@@ -81,7 +81,7 @@ NOB = Border()
 GOOD, WARN, SERIOUS, BAD, NEUTRAL = ("E3F4E8", "146C2E"), ("FEF3D6", "8A5A00"), ("FDE6D8", "9A3B12"), ("FCE3E3", "B42318"), (None, "94A3B8")
 TAB = {"README": NAVY, "Control": "2563EB", "Wells": "2563EB", "Prosper_Map": "2563EB", "Daily_Monitor": "0F766E",
        "Calibration": "0F766E", "Sensitivity": "7C3AED", "Plot": "7C3AED",
-       "Well_Summary": "7C3AED", "Comparison": "7C3AED", "What_If": "7C3AED", "Date_Check": "7C3AED", "SRIT_Analysis": "7C3AED", "SRIT_Trend": "7C3AED", "Operating_Limits": "7C3AED", "Stimulation": "7C3AED", "Early_Warning": "7C3AED", "Friction_Match": "7C3AED", "SRIT_Data": "2563EB", "Calibration_History": "64748B", "Prosper_Results": "64748B",
+       "Well_Summary": "7C3AED", "Comparison": "7C3AED", "What_If": "7C3AED", "Date_Check": "7C3AED", "SRIT_Analysis": "7C3AED", "SRIT_Trend": "7C3AED", "Operating_Limits": "7C3AED", "Stimulation": "7C3AED", "Early_Warning": "7C3AED", "Friction_Match": "7C3AED", "Acid_Gas_EOS": "7C3AED", "AG_SRIT": "7C3AED", "AG_SRIT_Data": "2563EB", "AG_Calc": "64748B", "SRIT_Data": "2563EB", "Calibration_History": "64748B", "Prosper_Results": "64748B",
        "Prosper_Readback": "64748B", "Log": "64748B"}
 
 # ---------------------------------------------------------------- source data
@@ -165,7 +165,7 @@ def band(ws, title, ncols, row=1, right=None):
 def note(ws, ref, text):
     ws[ref] = text
     ws[ref].font = F_N
-    ws[ref].alignment = Alignment(vertical="center", indent=1 if ref[0] == "A" else 0)
+    ws[ref].alignment = Alignment(vertical="center", indent=1) if ref[0] == "A" else Alignment(horizontal="left", vertical="center", indent=1)
 
 
 def chip(ws, rng, value, style, op="equal"):
@@ -220,6 +220,7 @@ readme = [
     ("Control          Run settings: PROSPER file folder, templates, backup folder, calc command, calibration tags, tolerance, selected well.", None),
     ("Wells            One row per well: PROSPER file, run flag, APPROVED flag, reservoir, completion, fluid, calibration window.", None),
     ("SRIT_Data        Step-rate tests: one row per approved step. Paste into columns A to J.", None),
+    ("AG_SRIT_Data     Step-rate tests of the CO2 wells, with the wellhead temperature of every step. Paste into columns A to H.", None),
     ("Daily_Monitor    Daily Rate, IWHP and choke per well (from RLIC_status_3y) with day status, pressure evidence, QC flag, native Pwf,", None),
     ("                 model rate, actual/model ratio and Hall plot.", None),
     ("Calibration      Test point per well (average of QC = OK days in the calibration window), native VLP, calibrated injectivity index,", None),
@@ -232,6 +233,8 @@ readme = [
     ("SRIT_Trend       II and reservoir pressure of every step-rate test over the years: selected well, trend by well and one chart per well.", None),
     ("Operating_Limits Highest rate and IWHP each well may use: fracture pressure, maximum IWHP, velocity. Type your limits here first.", None),
     ("Stimulation      Wells ranked by what a job adds within those limits, after what more pressure adds without a job.", None),
+    ("Acid_Gas_EOS     CO2 wells: BHP and II from an equation of state, rate at each IWHP, effect of wellhead temperature and composition, phase check.", None),
+    ("AG_SRIT          Step-rate tests of the CO2 wells: II, reservoir pressure and whether the test can be trusted.", None),
     ("Early_Warning    30-day injectivity of each well against its own history: ALARM and WATCH before the rate drops, slow declines, months until the limit.", None),
     ("Friction_Match   Calculated tubing friction against downhole gauges: the roughness that fits both the native model and PROSPER.", None),
     ("Date_Check       PROSPER against measured and native rate at up to six other dates, with the calibrated PI held fixed.", None),
@@ -243,6 +246,7 @@ readme = [
     ("                 result time, calibration time / PI / input signature and the last backup made before a save.", None),
     ("Calibration_History  One row for every calibration the macros start, and what changed since the previous one. Never overwritten.", None),
     ("Prosper_Readback Written by 'Pull inputs': PROSPER value vs Excel value for every input, and a match check per well (from column I).", None),
+    ("AG_Calc          Working sheet of the CO2 wells (nothing to type).", None),
     ("Log              Every OpenServer call made by the macros, with errors.", None),
     ("", None),
     ("SET-UP (Windows, Excel desktop, PROSPER + OpenServer licence)", F_B),
@@ -278,7 +282,7 @@ readme = [
     ("Daily model rate at measured IWHP: with k = dPf/q^2 at the test rate, q = (sqrt(1 + 4 II^2 k A) - 1) / (2 II k), A = IWHP + Ph - Pres.", None),
     ("Theoretical II = k h / (141.2 Bw mu (ln(re/rw) - 0.75 + S)).  Implied skin solves the same equation for S using calibrated II.", None),
     ("Hall plot: cumulative sum of (Pwf - Pres) * 1 day versus cumulative injected volume; slope increase = loss of injectivity.", None),
-    ("Gas (AGI) wells: QC and PROSPER link only; the native model covers water injectors.", None),
+    ("CO2 wells: Peng-Robinson equation of state with volume correction, wellhead to mid-perf with an energy balance: see Acid_Gas_EOS.", None),
     ("", None),
     ("QC RULES (Daily_Monitor)", F_B),
     ("Day status (RLIC rules, thresholds on Control!C27:C28): NO DATA = no rate, IWHP or choke; MISSING RATE; SHUT-IN = rate <= 0;", None),
@@ -296,7 +300,7 @@ readme = [
      f"({len(water_wells)} water injectors, {len(gas_wells)} acid-gas injectors).", None),
 ]
 # Cover page: navy band, version line, then sections (B = label / sheet link, C = text).
-band(rd, "RLIC Injector Well Model  ·  Excel ↔ PROSPER (OpenServer)", 4, right="V7   ")
+band(rd, "RLIC Injector Well Model  ·  Excel ↔ PROSPER (OpenServer)", 4, right="V8   ")
 rd.row_dimensions[2].height = 22
 note(rd, "B2", "Audit corrections V2/V3: protected saves, approval flag, backups, required tags, accepted-calibration identity, "
               "numeric result checks, sensitivity run status, file-wide duplicates, RLIC choke-based day rules, auto date range.")
@@ -496,7 +500,7 @@ for n, w in enumerate(wells):
         "NO": n + 1, "WELL": w, "SYSTEM": system_of[w],
         "TYPE": "GAS INJECTOR" if gas else "WATER INJECTOR",
         "RUN": "Y", "APPROVED": "N", "PROSPER_FILE": f"{w}.Out",
-        "PRES": 3200 if gas else 1900, "TRES": 180 if gas else 150, "WHT": 100 if gas else 95,
+        "PRES": 1900, "TRES": 180 if gas else 150, "WHT": 100 if gas else 95,
         "WC": 0 if gas else 100,
         "MD_PERF": (7200 if gas else 4000) + (600 if w.endswith(("A", "B")) else 0),
         "TVD_PERF": 6500 if gas else 4000,
@@ -507,7 +511,7 @@ for n, w in enumerate(wells):
         "GAS_SG": 1.35 if gas else None, "H2S": 30.0 if gas else None, "CO2": 60.0 if gas else None,
         "CAL_START": cal_start, "CAL_END": cal_end,
         "NOTES": "ALL numeric inputs are ASSUMED placeholders - replace." if not gas
-        else "ASSUMED placeholders. Rate unit assumed MMscf/d. Native model not applied (PROSPER only).",
+        else "ASSUMED placeholders. Rate unit assumed MMscf/d. Native model: Acid_Gas_EOS.",
     }
     for k, col in WK.items():
         v = vals.get(k)
@@ -534,7 +538,7 @@ for col in (_ap, _rn, CL(WK["NO"])):
         we[f"{col}{r}"].alignment = Alignment(horizontal="center")
 finish(we)
 we.cell(7 + len(wells), 1, "Placeholder basis: water injectors 4-1/2in tubing (ID 3.958in) to ~4,000 ft TVD, Pres 1,900 psig, "
-        "35,000 ppm water; deviated sidetracks (A/B) +600 ft MD. AGI: 3-1/2in tubing, 6,500 ft TVD. "
+        "35,000 ppm water; deviated sidetracks (A/B) +600 ft MD. CO2 wells: 3-1/2in tubing, 6,500 ft TVD, Pres 1,900 psig. "
         "Chosen only so the synthetic status data gives physically plausible injectivity; they are not RLIC data.").font = F_N
 LASTW = 5 + len(wells)
 
@@ -1516,7 +1520,7 @@ def tl(key):
 
 # ---------------------------------------------------------------- SRIT_Data
 band(sd, "SRIT data  \u00b7  one row per approved step", len(SDC))
-note(sd, "A2", "Type or paste into columns A to J only; the rest fills itself. Same well and same date = one test. Use the stabilised value of each step. Water injectors only.")
+note(sd, "A2", "Type or paste into columns A to J only; the rest fills itself. Same well and same date = one test. Use the stabilised value of each step. Water injectors only (CO2 wells: AG_SRIT_Data). Surface readings only? Leave columns G and J empty.")
 note(sd, "A3", "The rows marked EXAMPLE are not RLIC data: clear them (A to J) before you enter real tests.")
 for c1, c2, t in ((11, 17, "Calculated"), (18, 24, "PROSPER (macro 'SRIT in PROSPER')"), (25, 33, "Working columns"), (34, 36, "Gauge and friction (macro 'Friction in PROSPER')"), (37, 48, "Working columns, friction match")):
     group(sd, 3, c1, c2, t)
@@ -1624,6 +1628,8 @@ sa.add_data_validation(d_)
 d_.add("B8")
 note(sa, "A10", "Limits: a fracture that opens within the first three steps cannot be seen.")
 note(sa, "A11", "PROSPER's PI model is a straight line too, so it is judged on the 'fit' steps only.")
+note(sa, "A12", "Surface readings only: friction is calculated, not measured. If it is really 20 % higher,")
+note(sa, "A13", "II comes out 3 to 5 % too low and reservoir pressure about 4 psi too low.")
 # selected test
 for j, h in enumerate(("Step (by rate)", "Rate (bbl/d)", "IWHP (psig)", "BHP (psig)", "Line (psig)", "Miss (psi)", "PROSPER, today", "PROSPER, SRIT", "Status"), 4):
     hdr(sa, 4, j, h)
@@ -2080,6 +2086,808 @@ def limit_check(ws, rng, lo, hi, what):
 
 
 STATE_CHIPS = (("OK", GOOD), ("STALE", SERIOUS), ("FAILED", BAD), ("NOT RUN", NEUTRAL))
+# ---------------------------------------------------------------- Acid gas: AG_Calc / Acid_Gas_EOS / AG_SRIT_Data / AG_SRIT
+# Peng-Robinson equation of state with the density-dependent volume correction of Abudour et al. (2012), Lohrenz-Bray-Clark viscosity,
+# pressure AND temperature from wellhead to mid-perf (energy balance) in two fourth-order Runge-Kutta steps. One row of AG_Calc = one well calculation.
+ge, gd, gs, gc = (wb.create_sheet(x) for x in ("Acid_Gas_EOS", "AG_SRIT_Data", "AG_SRIT", "AG_Calc"))
+GAS_R = "10.7316"                                     # psia ft3 / (lbmol R)
+NMIX = 5 * NG                                         # per gas well: as typed, H2S up, H2S down, light ends up, light ends down
+GW0, GWN = 6 + NW, 5 + NW + NG                        # rows of the gas wells on Wells and Calibration
+G2 = [CL(2 + i) for i in range(NG)]                   # their columns on Acid_Gas_EOS
+E_SET = {"TS": 5, "U": 6, "DZ": 7, "SENS": 8, "TOL": 9, "SHOW": 10}
+es = lambda k: f"Acid_Gas_EOS!$B${E_SET[k]}"
+E_ITEMS = ["STATUS", "Q", "H", "T", "PRES", "CO2", "H2S", "C1", "C2", "COMP", "PHASE", "TOP", "RHO0", "RHO1", "BHT", "HEAD", "FRIC", "BHP", "DP", "II", "VEL", "VLIM", "SENS",
+           "PQ", "PB", "EB", "DB", "PV"]
+E_DO = 13                                             # what to do, one line per well
+E0 = E_DO + NG + 2
+ei = lambda k, n, own=False: ("" if own else "Acid_Gas_EOS!") + f"${G2[n]}${E0 + E_ITEMS.index(k)}"
+IW_ = [1100, 1150, 1200, 1250, 1300, 1400, 1500, 1600]
+DT_ = [-20, -10, 0, 10, 20]
+E_IW = E0 + len(E_ITEMS) + 5                          # first rows of the tables on Acid_Gas_EOS
+E_DT = E_IW + len(IW_) + 5
+E_CO = E_DT + len(DT_) + 5
+E_PR = E_CO + 4 + 5
+NPR = 11
+E_MAP = E_PR + NPR + 5
+NMP, NMT = 10, 6                                      # phase map: pressures, temperatures
+E_CP = E_MAP + NG * (NMP + 3) + 3                     # component list
+NGS, NGT = 250, 60                                    # acid-gas SRIT: step rows, tests
+GD0, GD1 = 6, 5 + NGS
+
+# ---- AG_Calc: components and mixtures
+band(gc, "Acid gas, working sheet  \u00b7  one row per well calculation (nothing to type here)", 30)
+note(gc, "A2", "Components and mixtures first, then the calculations. Each calculation goes from the wellhead (stage 1) to the target depth in two steps of four stages. Results and explanations: Acid_Gas_EOS.")
+hdr(gc, 4, 1, "Component")
+K0 = 5                                                # component rows 5..8
+CPD = [("TC", "Tc (R)"), ("PC", "Pc (psia)"), ("W", "Acentric factor"), ("MW", "Molecular weight"), ("VC", "Vc (ft3/lbmol)"), ("C1", "Volume constant c1"), ("M", "m"), ("S", "root of a at Tc"), ("AL", "alpha"), ("BE", "beta"),
+       ("B", "b"), ("XI", "viscosity parameter"), ("V1", "low-p viscosity at 520 R"), ("V2", "low-p viscosity at 640 R"), ("CA", "cp ideal, T2"), ("CB", "cp ideal, T"), ("CC", "cp ideal, 1")]
+kc = {k: CL(2 + i) for i, (k, _h) in enumerate(CPD)}
+CP_ID = [(-3.3374e-06, 0.0096584, 4.6488), (1.6083e-06, -0.00016944, 7.7751), (6.795e-06, -0.0021859, 7.7474), (2.9402e-06, 0.01314, 4.6388)]
+for k, h in CPD:
+    hdr(gc, 4, openpyxl.utils.column_index_from_string(kc[k]), h)
+gc.row_dimensions[4].height = 44
+for i in range(4):
+    r, s_ = K0 + i, E_CP + 2 + i                      # component row on Acid_Gas_EOS
+    x = lambda k: f"${kc[k]}{r}"
+    put(gc, r, 1, f"=Acid_Gas_EOS!$A{s_}", F_LINK)
+    vis = lambda t: (f"IF({t}/{x('TC')}<=1.5,0.00034*({t}/{x('TC')})^0.94,0.0001778*(4.58*{t}/{x('TC')}-1.67)^0.625)/{x('XI')}")
+    for k, v in {"TC": f"=Acid_Gas_EOS!$D{s_}+459.67", "PC": f"=Acid_Gas_EOS!$E{s_}", "W": f"=Acid_Gas_EOS!$F{s_}", "MW": f"=Acid_Gas_EOS!$G{s_}", "VC": f"=Acid_Gas_EOS!$H{s_}", "C1": f"=Acid_Gas_EOS!$I{s_}",
+                 "M": f"=0.37464+1.54226*{x('W')}-0.26992*{x('W')}^2", "S": f"=SQRT(0.457235)*{GAS_R}*{x('TC')}/SQRT({x('PC')})", "AL": f"={x('S')}*(1+{x('M')})", "BE": f"={x('S')}*{x('M')}/SQRT({x('TC')})",
+                 "B": f"=0.077796*{GAS_R}*{x('TC')}/{x('PC')}", "XI": f"=({x('TC')}/1.8)^(1/6)/(SQRT({x('MW')})*({x('PC')}/14.696)^(2/3))", "V1": "=" + vis("520"), "V2": "=" + vis("640"),
+                 "CA": CP_ID[i][0], "CB": CP_ID[i][1], "CC": CP_ID[i][2]}.items():
+        put(gc, r, openpyxl.utils.column_index_from_string(kc[k]), v, F_N, "0.0000E+00" if k in ("CA", "CB", "V1", "V2") else "0.0000")
+cpx = lambda k, i: f"${kc[k]}${K0 + i}"
+kij = lambda i, j: f"Acid_Gas_EOS!${CL(10 + j)}${E_CP + 2 + i}"
+PAIRS = [(i, j) for i in range(4) for j in range(i + 1, 4)]
+MXR = 11                                              # mixture table: rows from here, columns C..
+MIX = ["WELL", "OK", "Z1", "Z2", "Z3", "Z4", "M", "A0", "A1", "A2", "B", "TCM", "VCM", "PCM", "K", "C1", "DC", "RTC", "MA", "MB", "XI", "VM", "CA", "CB", "CC", "TVD", "RATIO", "D", "ED", "FM", "TS", "DT", "HQ"]
+MIX_T = {"WELL": "Well no.", "OK": "Well data complete (1 = yes)", "Z1": "CO2", "Z2": "H2S", "Z3": "CH4", "Z4": "C2H6", "M": "Molecular weight", "A0": "a: constant", "A1": "a: root T", "A2": "a: T", "B": "b", "TCM": "Critical temperature (R)", "VCM": "Critical volume",
+         "PCM": "Critical pressure (psia)", "K": "R Tc / Pc", "C1": "Volume constant c1", "DC": "Correction at the critical point", "RTC": "R Tc", "MA": "Low-p viscosity: constant", "MB": "Low-p viscosity: T", "XI": "Viscosity parameter",
+         "VM": "Critical volume / M", "CA": "cp ideal, T2", "CB": "cp ideal, T", "CC": "cp ideal, 1", "TVD": "Mid-perf TVD (ft)", "RATIO": "MD / TVD", "D": "Tubing ID (ft)", "ED": "Roughness / 3.7 ID", "FM": "Friction multiplier",
+         "TS": "Ground temperature (R)", "DT": "Earth temperature rise (F)", "HQ": "Heat exchange"}
+mxr = {k: MXR + 1 + i for i, k in enumerate(MIX)}
+hdr(gc, MXR, 1, "Mixture")
+hdr(gc, MXR, 2, "Key")
+for k in MIX:
+    put(gc, mxr[k], 1, MIX_T[k], F_CALC)
+    put(gc, mxr[k], 2, k, F_KEY)
+for m in range(NMIX):
+    n, var = divmod(m, 5)
+    c_, L = 3 + m, CL(3 + m)
+    x = lambda k: f"{L}${mxr[k]}"
+    zz = [x(f"Z{i + 1}") for i in range(4)]
+    base = [ei(k, n) for k in ("CO2", "H2S", "C1", "C2")]
+    d_ = f"{es('DZ')}"
+    up_h = {1: 1, 2: -1}.get(var, 0)
+    up_l = {3: 1, 4: -1}.get(var, 0)
+    lt = f"({base[2]}+{base[3]})"
+    move = f"MIN({d_},{base[0]})" if var in (1, 3) else f"MIN({d_},{base[1]})" if var == 2 else f"MIN({d_},{lt})" if var == 4 else "0"
+    wr = GW0 + n
+    wx_ = lambda k: f"Wells!${CL(WK[k])}${wr}"
+    s1 = lambda k: "+".join(f"{zz[i]}*{cpx(k, i)}" for i in range(4))
+    pair = lambda a, b: "+".join(f"{kij(i, j)}*{zz[i]}*{zz[j]}*({cpx(a, i)}*{cpx(b, j)}+{cpx(a, j)}*{cpx(b, i)})" for i, j in PAIRS)
+    th = "(" + "+".join(f"{zz[i]}*{cpx('VC', i)}^(2/3)" for i in range(4)) + ")"
+    F = {"WELL": n + 1, "OK": f"=IF(AND({','.join(f'N({wx_(k)})>0' for k in ('PRES', 'TRES', 'TVD_PERF', 'MD_PERF', 'TBG_ID', 'RW'))},N({wx_('CO2')})+N({wx_('H2S')})<=100),1,0)",
+         "Z1": f"=({base[0]}-({up_h + up_l})*{move})/100", "Z2": f"=({base[1]}+({up_h})*{move})/100",
+         "Z3": f"=IF({lt}>0,{base[2]}/{lt}*({lt}+({up_l})*{move}),({up_l})*{move}*({up_l}>0))/100", "Z4": f"=IF({lt}>0,{base[3]}/{lt}*({lt}+({up_l})*{move}),0)/100",
+         "M": "=" + s1("MW"), "A0": f"=({s1('AL')})^2-({pair('AL', 'AL')})", "A1": f"=-2*(({s1('AL')})*({s1('BE')})-({pair('AL', 'BE')}))", "A2": f"=({s1('BE')})^2-({pair('BE', 'BE')})", "B": "=" + s1("B"),
+         "TCM": "=(" + "+".join(f"{zz[i]}*{cpx('VC', i)}^(2/3)*{cpx('TC', i)}" for i in range(4)) + f")/{th}", "VCM": "=(" + "+".join(f"{zz[i]}*{cpx('VC', i)}^(5/3)" for i in range(4)) + f")/{th}",
+         "PCM": f"=(0.2905-0.085*({s1('W')}))*{GAS_R}*{x('TCM')}/{x('VCM')}", "K": f"={GAS_R}*{x('TCM')}/{x('PCM')}", "C1": "=" + s1("C1"), "DC": f"={x('K')}*(0.3074-{x('PCM')}*{x('VCM')}/({GAS_R}*{x('TCM')}))", "RTC": f"={GAS_R}*{x('TCM')}",
+         "XI": f"=(({s1('TC')})/1.8)^(1/6)/(SQRT({x('M')})*(({s1('PC')})/14.696)^(2/3))", "VM": f"=({s1('VC')})/{x('M')}", "CA": "=" + s1("CA"), "CB": "=" + s1("CB"), "CC": "=" + s1("CC"),
+         "TVD": f"={wx_('TVD_PERF')}", "RATIO": f"=IF({x('OK')}=1,{wx_('MD_PERF')}/{wx_('TVD_PERF')},0)", "D": f"={wx_('TBG_ID')}/12", "ED": f"=IF({x('OK')}=1,{wx_('TBG_ROUGH')}/(3.7*{wx_('TBG_ID')}),0)", "FM": f"={wx_('FRIC_MULT')}",
+         "TS": f"={es('TS')}+459.67", "DT": f"={wx_('TRES')}-{es('TS')}",
+         # Ramey: overall coefficient on the tubing wall, earth conductivity 1.4 Btu/hr/ft/F, three years of injection
+         "HQ": f"=IF(AND({x('OK')}=1,N({es('U')})>0),2*PI()/3600*{x('RATIO')}/(1/({x('D')}/2*1.17*{es('U')})+MAX(0.1,LN(2*SQRT(0.04*1095*24)/{wx_('RW')})-0.29)/1.4),0)"}
+    sq = "(" + "+".join(f"{zz[i]}*SQRT({cpx('MW', i)})" for i in range(4)) + ")"
+    mix_v = lambda k: "(" + "+".join(f"{zz[i]}*SQRT({cpx('MW', i)})*{cpx(k, i)}" for i in range(4)) + f")/{sq}"
+    F["MB"] = f"=({mix_v('V2')}-{mix_v('V1')})/120"
+    F["MA"] = f"={mix_v('V1')}-520*{x('MB')}"
+    hdr(gc, MXR, c_, f"{gas_wells[n]}" + ("", " H2S up", " H2S down", " light up", " light down")[var])
+    for k in MIX:
+        put(gc, mxr[k], c_, F[k], F_N, "0.0000E+00" if k in ("CA", "CB", "MA", "MB", "HQ", "ED") else "0.0000")
+
+# ---- AG_Calc: one row per calculation
+QR = mxr[MIX[-1]] + 4                                 # header row of the calculations
+CQ = [("LABEL", "Calculation"), ("MIX", "Mixture no."), ("Q", "Rate (MMscf/d)"), ("H", "IWHP (psig)"), ("T", "Wellhead temp (F)"), ("F", "Part of the depth"), ("OK", "Calculate"), ("BHP", "Pressure at depth (psig)"), ("BHT", "Temperature at depth (F)"),
+      ("HEAD", "Head (psi)"), ("FRIC", "Friction (psi)"), ("LINE", "Reservoir needs (psig)"), ("MISS", "Miss (psi)"), ("SLOPE", "Slope")]
+CONST = ["A0", "A1", "A2", "B", "M", "K", "C1", "DC", "RTC", "MA", "MB", "XI", "VM", "CA", "CB", "CC", "ED", "TS", "DT"]
+qc_ = {k: CL(1 + i) for i, (k, _h) in enumerate(CQ)}
+qc_.update({"c" + k: CL(len(CQ) + 1 + i) for i, k in enumerate(CONST)})
+qc_.update({k: CL(len(CQ) + len(CONST) + 1 + i) for i, k in enumerate(("STEP", "FC", "REC", "HQ"))})
+ST0 = len(CQ) + len(CONST) + 5                        # first column of stage 1
+STG = ["P", "T", "a", "A", "B", "p", "q", "Z1", "ZL", "Z", "V", "DV", "DT", "RHO", "GP", "GT"]
+sc = lambda s, k: CL(ST0 + s * len(STG) + STG.index(k))
+for j, (k, h) in enumerate(CQ, 1):
+    hdr(gc, QR, j, h, 12)
+for k in CONST:
+    hdr(gc, QR, openpyxl.utils.column_index_from_string(qc_["c" + k]), k)
+for k, h in (("STEP", "Step (ft)"), ("FC", "Friction constant"), ("REC", "Reynolds x viscosity"), ("HQ", "Heat per lb, ft and F")):
+    hdr(gc, QR, openpyxl.utils.column_index_from_string(qc_[k]), h)
+for s in range(8):
+    for k in STG:
+        hdr(gc, QR, openpyxl.utils.column_index_from_string(sc(s, k)), f"{s + 1} {k}")
+gc.column_dimensions["A"].width = 38
+gc.row_dimensions[QR].height = 44
+gc_row = [QR + 1]
+
+
+def cubic(P, T, a, A, B, p, q, Z1, ZL):
+    """Peng-Robinson: compressibility from the cubic equation (Cardano). Three roots: the one with the lowest Gibbs energy."""
+    return [(p, f"{A}-3*{B}^2-2*{B}-(1-{B})^2/3"), (q, f"2*({B}-1)^3/27-({B}-1)*({A}-3*{B}^2-2*{B})/3-({A}*{B}-{B}^2-{B}^3)"),
+            (Z1, f"IF({q}^2/4+{p}^3/27>0,SIGN(SQRT(MAX(0,{q}^2/4+{p}^3/27))-{q}/2)*ABS(SQRT(MAX(0,{q}^2/4+{p}^3/27))-{q}/2)^(1/3)-SIGN({q}/2+SQRT(MAX(0,{q}^2/4+{p}^3/27)))*ABS({q}/2+SQRT(MAX(0,{q}^2/4+{p}^3/27)))^(1/3),"
+                 f"2*SQRT(MAX(0,(0-{p})/3))*COS(ACOS(MAX(-1,MIN(1,(0-{q})/2/SQRT(MAX(1E-30,(0-{p})^3/27)))))/3))-({B}-1)/3"),
+            (ZL, f'IF({q}^2/4+{p}^3/27>0,"",((1-{B}-{Z1})-SQRT(MAX(0,({Z1}+{B}-1)^2-4*({A}-3*{B}^2-2*{B}+{Z1}*({Z1}+{B}-1)))))/2)')]
+
+
+def z_pick(A, B, Z1, ZL):
+    return (f"IF(ISNUMBER({ZL}),IF(N({ZL})>{B},IF(({ZL}-{Z1})-LN(({ZL}-{B})/({Z1}-{B}))-{A}/(2.828427*{B})*LN(({ZL}+2.41421356*{B})*({Z1}-0.41421356*{B})/(({ZL}-0.41421356*{B})*({Z1}+2.41421356*{B})))<0,{ZL},{Z1}),{Z1}),{Z1})")
+
+
+def viscosity(rho, T, c):
+    x_ = f"({rho}*{c('VM')})"
+    return f"({c('MA')}+{c('MB')}*{T}+((0.1023+{x_}*(0.023364+{x_}*(0.058533+{x_}*(-0.040758+{x_}*0.0093324))))^4-0.0001)/{c('XI')})"
+
+
+def stage(r, s, Pe, Te_, frac, grad=True):
+    """One evaluation of density, pressure gradient and temperature gradient. frac = place on the way down (0 to 1 of the calculated depth)."""
+    c = lambda k: f"${qc_['c' + k]}{r}"
+    P, T, a, A, B, p, q, Z1, ZL, Z, V, DV, DTv, RHO, GP, GT = (f"{sc(s, k)}{r}" for k in STG)
+    q2 = f"({V}^2+2*{c('B')}*{V}-{c('B')}^2)"
+    cells = [(P, Pe), (T, Te_), (a, f"{c('A0')}+{c('A1')}*SQRT({T})+{c('A2')}*{T}"), (A, f"{a}*{P}/({GAS_R}*{T})^2"), (B, f"{c('B')}*{P}/({GAS_R}*{T})")] + cubic(P, T, a, A, B, p, q, Z1, ZL) + \
+            [(Z, z_pick(A, B, Z1, ZL)), (V, f"{Z}*{GAS_R}*{T}/{P}"), (DV, f"2*{a}*({V}+{c('B')})/{q2}^2-{GAS_R}*{T}/({V}-{c('B')})^2"),
+             (DTv, f"{GAS_R}/({V}-{c('B')})-({c('A1')}/(2*SQRT({T}))+{c('A2')})/{q2}"),
+             (RHO, f"{c('M')}/({V}+{c('K')}*({c('C1')}-(0.004+{c('C1')})*EXP(2*{V}^2*{DV}/{c('RTC')}))-{c('DC')}*0.35/(0.35-{V}^2*{DV}/{c('RTC')}))")]
+    if grad:
+        cells += [(GP, f"{RHO}/144-${qc_['FC']}{r}*0.25/LOG10({c('ED')}+5.74/(${qc_['REC']}{r}/{viscosity(RHO, T, c)})^0.9)^2/{RHO}"),
+                  (GT, f"((1/778.17+${qc_['HQ']}{r}*({c('TS')}+{c('DT')}*${qc_['F']}{r}*{frac}-{T}))*{c('M')}*5.40395-({V}+{T}*{DTv}/{DV})*{GP})"
+                       f"/(({c('CA')}*{T}^2+{c('CB')}*{T}+{c('CC')})*5.40395-{GAS_R}-{c('A1')}/(4*SQRT({T}))/(2.828427*{c('B')})*LN(({Z}+2.41421356*{B})/({Z}-0.41421356*{B}))-{T}*{DTv}^2/{DV})")]
+    for ref, f_ in cells:
+        cell = gc[ref]
+        cell.value, cell.font, cell.number_format = f'=IF(${qc_["OK"]}{r}=1,{f_},"")', F_N, "0.0000"
+
+
+def calc_row(label, mix, q=None, h=None, t=None, frac=1, prop=False):
+    """New row: a well calculation (prop=False) or the density at one pressure and temperature (prop=True). Values are formulas without '='."""
+    r = gc_row[0]
+    gc_row[0] += 1
+    X = lambda k: f"${qc_[k]}{r}"
+    val = lambda v: v if v is None or isinstance(v, (int, float)) else "=" + v
+    for k, v in (("LABEL", label if not label.startswith("=") else label), ("MIX", val(mix)), ("Q", val(q)), ("H", val(h)), ("T", val(t)), ("F", None if prop else val(frac))):
+        put(gc, r, 1 + [a for a, _ in CQ].index(k), v, F_N, {"Q": "0.00", "H": "0.0", "T": "0.0", "F": "0.00"}.get(k), border=NOB)
+    ok = f"ISNUMBER({X('MIX')}),ISNUMBER({X('H')}),ISNUMBER({X('T')})" + ("" if prop else f",ISNUMBER({X('Q')})")
+    put(gc, r, 7, f"=IF(AND({ok}),IF(N({X('H')})>-14,IF(AND(N({X('T')})>20,INDEX($C${mxr['OK']}:${CL(2 + NMIX)}${mxr['OK']},{X('MIX')})=1{'' if prop else ',N(' + X('Q') + ')>0'}),1,0),0),0)", F_N, "0", border=NOB)
+    mx = lambda k: f"INDEX($C${mxr[k]}:${CL(2 + NMIX)}${mxr[k]},{X('MIX')})"
+    on = lambda f_: f'=IF({X("OK")}=1,{f_},"")'
+    for k in CONST:
+        put(gc, r, openpyxl.utils.column_index_from_string(qc_["c" + k]), on(mx(k)), F_N, "0.0000", border=NOB)
+    P0, T0 = f"{X('H')}+14.7", f"{X('T')}+459.67"
+    if prop:
+        stage(r, 0, P0, T0, 0, grad=False)
+        put(gc, r, 8, on(f"{sc(0, 'RHO')}{r}"), F_N, "0.000", border=NOB)
+        put(gc, r, 9, on(viscosity(f"{sc(0, 'RHO')}{r}", f"{sc(0, 'T')}{r}", lambda k: f"${qc_['c' + k]}{r}")), F_N, "0.00000", border=NOB)
+        return r
+    flow = f"({X('Q')}*1000000/379.482*{X('cM')}/86400)"
+    for k, f_ in (("STEP", f"{mx('TVD')}*{X('F')}/2"), ("FC", f"{mx('FM')}*{mx('RATIO')}/{mx('D')}*({flow}/(PI()/4*{mx('D')}^2))^2/(2*32.174*144)"), ("REC", f"1488*{flow}/(PI()/4*{mx('D')})"), ("HQ", f"{mx('HQ')}/{flow}")):
+        put(gc, r, openpyxl.utils.column_index_from_string(qc_[k]), on(f_), F_N, "0.0000E+00", border=NOB)
+    st = X("STEP")
+    g = lambda s, k: f"{sc(s, k)}{r}"
+    lim_p, lim_t = lambda e: f"MAX(300,{e})", lambda e: f"MAX(480,MIN(900,{e}))"
+    full = lambda s, k, v: f"{g(s, v)}+{st}/6*({g(s, k)}+2*{g(s + 1, k)}+2*{g(s + 2, k)}+{g(s + 3, k)})"
+    for s0, f0 in ((0, 0), (4, 0.5)):
+        stage(r, s0, P0 if s0 == 0 else lim_p(full(0, "GP", "P")), T0 if s0 == 0 else lim_t(full(0, "GT", "T")), f0)
+        for s, src_, part, fr in ((1, 0, "/2", .25), (2, 1, "/2", .25), (3, 2, "", .5)):
+            stage(r, s0 + s, lim_p(f"{g(s0, 'P')}+{st}{part}*{g(s0 + src_, 'GP')}"), lim_t(f"{g(s0, 'T')}+{st}{part}*{g(s0 + src_, 'GT')}"), f0 + fr)
+    put(gc, r, 8, on(full(4, "GP", "P") + "-14.7"), F_CALC, "0.0", border=NOB)
+    put(gc, r, 9, on(full(4, "GT", "T") + "-459.67"), F_CALC, "0.0", border=NOB)
+    put(gc, r, 10, on(f"{st}/6/144*(" + "+".join(f"{w_}*{g(s, 'RHO')}" for s, w_ in enumerate((1, 2, 2, 1, 1, 2, 2, 1))) + ")"), F_CALC, "0.0", border=NOB)
+    put(gc, r, 11, on(f"{X('H')}+{X('HEAD')}-{X('BHP')}"), F_CALC, "0.0", border=NOB)
+    return r
+
+
+qx = lambda k, r: f"AG_Calc!${qc_[k]}${r}"
+test_q = lambda n: f"Calibration!${CL(CK['TEST_RATE'])}${GW0 + n}"
+test_h = lambda n: f"Calibration!${CL(CK['TEST_WHP'])}${GW0 + n}"
+gwel = lambda k, n: f"Wells!${CL(WK[k])}${GW0 + n}"
+base_mix = lambda n: 5 * n + 1
+
+# reservoir fluid tables: density / viscosity against pressure at reservoir temperature, and its integral (1 = at reservoir pressure)
+NPT, DPT, PT0 = 64, 125, 200
+PSI = []
+for n in range(NG):
+    a = gc_row[0]
+    for i in range(NPT):
+        calc_row(f"{gas_wells[n]}: fluid at reservoir temperature", base_mix(n), h=f"{PT0 + DPT * i}-14.7", t=gwel("TRES", n), prop=True)
+    PSI.append(a)
+RM = {}                                               # reservoir mobility at Pres and its integral
+for n, a in enumerate(PSI):
+    b_ = a + NPT - 1
+    i_ = f"MAX(1,MIN({NPT - 1},INT(({gwel('PRES', n)}+14.7-{PT0})/{DPT})+1))"
+    mob = f"($H${a}:$H${b_}/$I${a}:$I${b_})"
+    for i in range(NPT):                              # J = mobility against that at Pres, K = integral from the first pressure
+        r = a + i
+        f1 = f"({gwel('PRES', n)}+14.7-{PT0}-{DPT}*({i_}-1))/{DPT}"
+        at_ = lambda k: f"INDEX($H${a}:$H${b_},{i_}+{k})/INDEX($I${a}:$I${b_},{i_}+{k})"
+        put(gc, r, 10, f'=IF(ISNUMBER(H{r}),(H{r}/I{r})/({at_(0)}+({at_(1)}-{at_(0)})*{f1}),"")', F_N, "0.0000", border=NOB)
+        put(gc, r, 11, 0 if i == 0 else f'=IF(ISNUMBER(J{r}),K{r - 1}+(J{r}+J{r - 1})/2*{DPT},"")', F_N, "0.00", border=NOB)
+
+
+def psi_of(n, p):
+    """Pressure (psig) -> integral of mobility, in psi at the mobility of reservoir pressure."""
+    J_, K_i = (f"AG_Calc!${c}${PSI[n]}:${c}${PSI[n] + NPT - 1}" for c in "JK")
+    i_ = f"MAX(1,MIN({NPT - 1},INT(({p}+14.7-{PT0})/{DPT})+1))"
+    d_ = f"({p}+14.7-{PT0}-{DPT}*({i_}-1))"
+    return f"(INDEX({K_i},{i_})+INDEX({J_},{i_})*{d_}+(INDEX({J_},{i_}+1)-INDEX({J_},{i_}))*{d_}^2/{2 * DPT})"
+
+
+def p_of(n, s):
+    """The reverse: integral -> pressure (psig)."""
+    J_, K_i = (f"AG_Calc!${c}${PSI[n]}:${c}${PSI[n] + NPT - 1}" for c in "JK")
+    i_ = f"MIN({NPT - 1},MATCH(MAX(0,{s}),{K_i},1))"
+    y_, d_ = f"INDEX({J_},{i_})", f"({s}-INDEX({K_i},{i_}))"
+    c4 = f"4*(INDEX({J_},{i_}+1)-{y_})/{2 * DPT}"
+    return f"({PT0}+{DPT}*({i_}-1)+2*{d_}/({y_}+SQRT(MAX(0,{y_}^2+{c4}*{d_})))-14.7)"
+
+
+RES = {}
+for n in range(NG):                                   # one row per well: integral at Pres
+    r = gc_row[0]
+    gc_row[0] += 1
+    put(gc, r, 1, f"{gas_wells[n]}: integral at reservoir pressure", F_N, border=NOB)
+    put(gc, r, 8, f'=IF(ISNUMBER($J${PSI[n]}),{psi_of(n, gwel("PRES", n))},"")', F_N, "0.00", border=NOB)
+    RES[n] = f"AG_Calc!$H${r}"
+II_ = lambda n: ei("II", n)
+line_p = lambda n, q: p_of(n, f"({RES[n]}+{q}/{II_(n)})")
+R_TEST = [calc_row(f"{w}: test point", base_mix(n), test_q(n), test_h(n), gwel("WHT", n)) for n, w in enumerate(gas_wells)]
+R_BOT = [calc_row(f"{w}: density at mid-perf", base_mix(n), h=qx("BHP", R_TEST[n]), t=qx("BHT", R_TEST[n]), prop=True) for n, w in enumerate(gas_wells)]
+R_PRO = [calc_row(f"{w}: at PROSPER's rate", base_mix(n), f"Calibration!${CL(CK['PR_RATE'])}${GW0 + n}", test_h(n), gwel("WHT", n)) for n, w in enumerate(gas_wells)]
+R_DT = {(n, d): R_TEST[n] if d == 0 else calc_row(f"{w}: wellhead {d:+d} F", base_mix(n), test_q(n), test_h(n), f"{gwel('WHT', n)}{d:+d}") for n, w in enumerate(gas_wells) for d in DT_}
+R_CO = {(n, v): calc_row(f"{w}: {t}", base_mix(n) + v, test_q(n), test_h(n), gwel("WHT", n)) for n, w in enumerate(gas_wells) for v, t in ((1, "H2S up"), (2, "H2S down"), (3, "light ends up"), (4, "light ends down"))}
+_sh = f"MATCH({es('SHOW')},Wells!$B${GW0}:$B${GWN},0)"
+_ps = lambda f, k: f"INDEX({f}!${CL((WK if f == 'Wells' else CK)[k])}${GW0}:${CL((WK if f == 'Wells' else CK)[k])}${GWN},{_sh})"
+R_PF = [calc_row(f"Selected well: {round(100 * i / (NPR - 1))} % of the depth", f"5*{_sh}-4", _ps("Calibration", "TEST_RATE"), _ps("Calibration", "TEST_WHP"), _ps("Wells", "WHT"), i / (NPR - 1)) for i in range(1, NPR)]
+R_PD = [calc_row("Selected well: density", f"5*{_sh}-4", h=_ps("Calibration", "TEST_WHP") if i == 0 else qx("BHP", R_PF[i - 1]), t=_ps("Wells", "WHT") if i == 0 else qx("BHT", R_PF[i - 1]), prop=True) for i in range(NPR)]
+NPASS = 6
+
+
+def solve_rate(label, n, h, t):
+    """Rate at which the wellbore delivers the pressure the reservoir needs. Six passes (secant); returns the row of the last pass."""
+    ok = f"AND(ISNUMBER({II_(n)}),ISNUMBER({h}))"
+    for i in range(NPASS):
+        r = gc_row[0]
+        pr_ = lambda k: f"${qc_[k]}{r - 1}"
+        q = f'IF({ok},{test_q(n)},"")' if i == 0 else f'IF(ISNUMBER({pr_("SLOPE")}),MAX(0.2,0.4*{pr_("Q")},MIN(1.8*{pr_("Q")},{pr_("Q")}-{pr_("MISS")}/{pr_("SLOPE")})),"")'
+        calc_row(f"{label}, pass {i + 1}", base_mix(n), q, h, t)
+        X = lambda k: f"${qc_[k]}{r}"
+        on = lambda f_: f'=IF({X("OK")}=1,{f_},"")'
+        put(gc, r, 12, on(line_p(n, X("Q"))), F_N, "0.0", border=NOB)
+        put(gc, r, 13, on(f"{X('BHP')}-{X('LINE')}"), F_N, "0.00", border=NOB)
+        put(gc, r, 14, on(f"0-(2*MAX(0,{X('FRIC')})/{X('Q')}+1/{II_(n)})" if i == 0 else
+                          f"IF(ABS({X('Q')}-{pr_('Q')})<0.000001,{pr_('SLOPE')},MIN(({X('MISS')}-{pr_('MISS')})/({X('Q')}-{pr_('Q')}),-0.1/{II_(n)}))"), F_N, "0.0000", border=NOB)
+    return r
+
+
+def solve_iwhp(label, n, q, goal, t):
+    """IWHP at which the wellbore gives BHP = goal at rate q."""
+    for i in range(NPASS):
+        r = gc_row[0]
+        pr_ = lambda k: f"${qc_[k]}{r - 1}"
+        h = f'IF(AND(ISNUMBER({q}),ISNUMBER({goal})),{test_h(n)},"")' if i == 0 else f'IF(ISNUMBER({pr_("SLOPE")}),MAX(300,0.6*{pr_("H")},MIN(1.6*{pr_("H")},{pr_("H")}-{pr_("MISS")}/{pr_("SLOPE")})),"")'
+        calc_row(f"{label}, pass {i + 1}", base_mix(n), q, h, t)
+        X = lambda k: f"${qc_[k]}{r}"
+        on = lambda f_: f'=IF({X("OK")}=1,{f_},"")'
+        put(gc, r, 12, on(goal), F_N, "0.0", border=NOB)
+        put(gc, r, 13, on(f"{X('BHP')}-{X('LINE')}"), F_N, "0.00", border=NOB)
+        put(gc, r, 14, on("2" if i == 0 else f"IF(ABS({X('H')}-{pr_('H')})<0.000001,{pr_('SLOPE')},MAX(0.5,({X('MISS')}-{pr_('MISS')})/({X('H')}-{pr_('H')})))"), F_N, "0.0000", border=NOB)
+    return r
+
+
+def solved(r, k="Q"):
+    """Result of a solve: last pass plus its last correction, empty when it did not settle."""
+    m_, s_ = qx("MISS", r), qx("SLOPE", r)
+    return f'IF(ISNUMBER({m_}),IF(ABS({m_})<20,{qx(k, r)}-{m_}/{s_},""),"")'
+
+
+R_IW = {(n, i): solve_rate(f"{w}: rate at IWHP no. {i + 1}", n, f"Acid_Gas_EOS!$A${E_IW + i}", gwel("WHT", n)) for n, w in enumerate(gas_wells) for i in range(len(IW_))}
+R_IS = {(n, i): calc_row(f"{w}: 1 F warmer at IWHP no. {i + 1}", base_mix(n), qx("Q", R_IW[n, i]), f"Acid_Gas_EOS!$A${E_IW + i}", f"{gwel('WHT', n)}+1") for n, w in enumerate(gas_wells) for i in range(len(IW_))}
+R_QT = {(n, d): solve_rate(f"{w}: rate, wellhead {d:+d} F", n, test_h(n), f"{gwel('WHT', n)}{d:+d}") for n, w in enumerate(gas_wells) for d in DT_ if d}
+R_HM = [solve_rate(f"{w}: rate at the maximum IWHP", n, oref("OL_HLIM", w), gwel("WHT", n)) for n, w in enumerate(gas_wells)]
+R_HA = [solve_iwhp(f"{w}: IWHP for the allowed rate", n, oref("OL_QA", w), oref("OL_GA", w), gwel("WHT", n)) for n, w in enumerate(gas_wells)]
+GDC = [("AS_WELL", "Well", 10, None), ("AS_DATE", "Test date", 13, "dd-mmm-yyyy"), ("AS_STEP", "Step", 7, "0"), ("AS_RATE", "Rate (MMscf/d)", 11, "0.00"), ("AS_WHP", "IWHP (psig)", 10, "0.0"), ("AS_WHT", "Wellhead temp (degF)", 11, "0.0"),
+       ("AS_USE", "Use step? (Y/N)", 9, None), ("AS_NOTE", "Note", 44, None),
+       ("AS_TEST", "Test no.", 8, "0"), ("AS_FRIC", "Friction (psi)", 9, "0"), ("AS_BHT", "Bottomhole temp (degF)", 11, "0"), ("AS_BHP", "BHP (psig)", 10, "#,##0"), ("AS_BHP2", "BHP if the temperature were higher (psig)", 14, "#,##0"),
+       ("AS_LINE", "Line of the test (psig)", 11, "#,##0"), ("AS_MISS", "Against that line (psi)", 11, "+0;-0;0"), ("AS_STATUS", "Status", 18, None),
+       ("AS_WN", "Gas well no.", 8, "0"), ("AS_OK", "Counts", 8, "0"), ("AS_Y", "Integral", 10, "0.0"), ("AS_Y2", "Integral, warmer", 10, "0.0"), ("AS_QQ", "q2", 10, "0.00"), ("AS_QY", "q x integral", 11, "0.0"), ("AS_YY", "integral2", 11, "0"), ("AS_QY2", "q x integral, warmer", 11, "0.0")]
+GC = {k: CL(i) for i, (k, *_r) in enumerate(GDC, 1)}
+gdr = lambda k: f"AG_SRIT_Data!${GC[k]}${GD0}:${GC[k]}${GD1}"
+R_SR = gc_row[0]                                      # step i of AG_SRIT_Data: rows R_SR + 2 i (as typed) and + 1 (warmer)
+for i in range(NGS):
+    x = lambda k: f"AG_SRIT_Data!${GC[k]}${GD0 + i}"
+    mix_ = f'IF(ISNUMBER({x("AS_WN")}),5*{x("AS_WN")}-4,"")'
+    blank = lambda e: f'IF(ISNUMBER({e}),{e},"")'
+    calc_row(f"SRIT step, data row {GD0 + i}", mix_, blank(x("AS_RATE")), blank(x("AS_WHP")), blank(x("AS_WHT")))
+    calc_row(f"SRIT step, data row {GD0 + i}, warmer", mix_, blank(x("AS_RATE")), blank(x("AS_WHP")), f'IF(ISNUMBER({x("AS_WHT")}),{x("AS_WHT")}+AG_SRIT!$B$5,"")')
+
+# ---- AG_Calc: does the gas split into two phases? Stability test with four passes from a gas-like and a liquid-like start
+PH_ = gc_row[0] + 3
+hdr(gc, PH_, 1, "Phase check")
+for j, h in enumerate(("Mixture no.", "Wellhead temp (F)", "Pressure (psig)", "Calculate", "Two phases? (1 = yes)", "Largest sum"), 2):
+    hdr(gc, PH_, j, h)
+gc.row_dimensions[PH_].height = 44
+
+
+def phase_row(label, mix, t, p):
+    r = phase_row.r
+    phase_row.r += 1
+    for c_, v, f_ in ((1, label, None), (2, mix, "0"), (3, "=" + t, "0"), (4, "=" + p, "0")):
+        put(gc, r, c_, v, F_N, f_, border=NOB)
+    put(gc, r, 5, f"=IF(AND(ISNUMBER($C{r}),ISNUMBER($D{r}),ISNUMBER($B{r})),1,0)", F_N, "0", border=NOB)
+    col = [8]
+
+    def new(f_):
+        ref = f"{CL(col[0])}{r}"
+        gc[ref].value, gc[ref].font, gc[ref].number_format = f'=IF($E{r}=1,{f_},"")', F_N, "0.0000"
+        col[0] += 1
+        return ref
+    P, T = new(f"$D{r}+14.7"), new(f"$C{r}+459.67")
+    z = [new(f"MAX(1E-12,INDEX($C${mxr[f'Z{i + 1}']}:${CL(2 + NMIX)}${mxr[f'Z{i + 1}']},$B{r}))") for i in range(4)]
+    al = [new(f"{cpx('AL', i)}-{cpx('BE', i)}*SQRT({T})") for i in range(4)]
+    kf = lambda i, j: "1" if i == j else f"(1-{kij(min(i, j), max(i, j))})"
+
+    def lnphi(Y, tot):
+        S = [new("(" + "+".join(f"{Y[j]}*{al[j]}*{kf(i, j)}" for j in range(4)) + f")/{tot}") for i in range(4)]
+        a = new("(" + "+".join(f"{Y[i]}*{al[i]}*{S[i]}" for i in range(4)) + f")/{tot}")
+        b = new("(" + "+".join(f"{Y[i]}*{cpx('B', i)}" for i in range(4)) + f")/{tot}")
+        A, B = new(f"{a}*{P}/({GAS_R}*{T})^2"), new(f"{b}*{P}/({GAS_R}*{T})")
+        ref = [f"{CL(col[0] + k)}{r}" for k in range(4)]
+        for _, f_ in cubic(P, T, a, A, B, *ref):
+            new(f_)
+        Z = new(z_pick(A, B, ref[2], ref[3]))
+        return lambda i: f"{cpx('B', i)}/{b}*({Z}-1)-LN({Z}-{B})-{A}/(2.828427*{B})*(2*{al[i]}*{S[i]}/{a}-{cpx('B', i)}/{b})*LN(({Z}+2.41421356*{B})/({Z}-0.41421356*{B}))"
+    f0 = lnphi(z, "1")
+    d = [new(f"LN({z[i]})+{f0(i)}") for i in range(4)]
+    tots = []
+    for power in (1, -1):
+        Y = [new(f"{z[i]}*({cpx('PC', i)}/{P}*EXP(5.373*(1+{cpx('W', i)})*(1-{cpx('TC', i)}/{T})))^{'1' if power == 1 else '(-1)'}") for i in range(4)]
+        for _ in range(4):
+            tot = new("+".join(Y))
+            fi = lnphi(Y, tot)
+            Y = [new(f"EXP({d[i]}-({fi(i)}))") for i in range(4)]
+        tots.append(new("+".join(Y)))
+    put(gc, r, 7, f'=IF($E{r}=1,MAX({",".join(tots)}),"")', F_N, "0.00000", border=NOB)
+    put(gc, r, 6, f'=IF($E{r}=1,IF($G{r}>1.0001,1,0),"")', F_N, "0", border=NOB)
+    return r
+
+
+phase_row.r = PH_ + 1
+R_PH = [phase_row(f"{w}: wellhead at the test point", base_mix(n), gwel("WHT", n), f'IF(ISNUMBER({test_h(n)}),{test_h(n)},"")') for n, w in enumerate(gas_wells)]
+map_top = lambda n: E_MAP + n * (NMP + 3)             # header row (temperatures) of the map of well n
+R_MAP = {(n, i, j): phase_row(f"{w}: map", base_mix(n), f"Acid_Gas_EOS!${CL(2 + j)}${map_top(n)}", f"Acid_Gas_EOS!$A${map_top(n) + 1 + i}") for n, w in enumerate(gas_wells) for i in range(NMP) for j in range(NMT)}
+# second, finer scan around the tip of the two-phase range: from the warmest two-phase temperature of the map up, 2 degF and 25 psi apart
+R_FN = {}
+for n, w in enumerate(gas_wells):
+    m0, m1, r = R_MAP[n, 0, 0], R_MAP[n, NMP - 1, NMT - 1], phase_row.r
+    phase_row.r += 1
+    f_, c_, d_ = (f"$%s${m0}:$%s${m1}" % (x, x) for x in "FCD")
+    put(gc, r, 1, f"{w}: warmest two phases in the map, and their highest pressure", F_N, border=NOB)
+    put(gc, r, 3, f'=IF(SUM({f_})>0,SUMPRODUCT(MAX(({f_}=1)*{c_})),"")', F_N, "0", border=NOB)
+    put(gc, r, 4, f'=IF(ISNUMBER($C{r}),SUMPRODUCT(MAX(({f_}=1)*({c_}=$C{r})*{d_})),"")', F_N, "0", border=NOB)
+    fine = [phase_row(f"{w}: fine scan", base_mix(n), f'IF(ISNUMBER($C${r}),$C${r}+{2 * i},"")', f'IF(ISNUMBER($D${r}),$D${r}+{25 * j},"")') for i in range(1, 6) for j in range(8)]
+    R_FN[n] = (fine[0], fine[-1])
+gc.freeze_panes = "B5"
+finish(gc, 85)
+
+# ---------------------------------------------------------------- Acid_Gas_EOS
+AW_ = 11                                              # table columns; charts start to the right of them
+band(ge, "Acid-gas wells  \u00b7  bottomhole pressure and injectivity from an equation of state", 26)
+note(ge, "A2", "For " + " and ".join(gas_wells) + ". Density, friction and temperature are calculated from the wellhead down with the Peng-Robinson equation of state, from CO2, H2S and gas gravity on Wells. One phase is assumed: see the phase check.")
+note(ge, "A3", "Checked against the CoolProp reference equations for a 60 % CO2, 30 % H2S gas: BHP 15 to 55 psi high from 90 to 100 F, but 150 psi high at 110 F and 1,200 psig, close to the critical point.")
+ge.column_dimensions["A"].width = 46
+for c_ in range(2, 14):
+    ge.column_dimensions[CL(c_)].width = 13
+hdr(ge, 4, 1, "Settings")
+hdr(ge, 4, 2, "Value")
+for k, lab, v, fm, fl, t in (("TS", "Ground temperature at surface (degF)", 80, "0", FILL_ASSUME, "Assumed. Earth temperature rises from here to Wells!TRES. Small effect at these rates (about 1 psi per degF)."),
+                             ("U", "Heat transfer of the completion (Btu/hr/ft2/F)", 8, "0", FILL_ASSUME, "Assumed. Small effect at normal rates: the gas warms by compression, not by the earth."),
+                             ("DZ", "Composition uncertainty (mol%)", 5, "0", FILL_ASSUME, "Assumed. Used in table 4: how far BHP moves when H2S or the light ends change by this much."),
+                             ("SENS", "SENSITIVE when 1 degF moves BHP by more than (psi)", 20, "0", FILL_ASSUME, "Assumed. Above it a normal thermometer error already spoils the calculated BHP."),
+                             ("TOL", "PROSPER agrees when its BHP is within (psi)", 75, "0", FILL_ASSUME, "Assumed. PROSPER and this sheet at the same rate and IWHP."),
+                             ("SHOW", "Well shown in the depth profile", gas_wells[0], None, FILL_IN, "Pick a gas well.")):
+    r = E_SET[k]
+    put(ge, r, 1, lab, F_CALC)
+    put(ge, r, 2, v, F_IN, fm, fl).alignment = CTR
+    note(ge, f"D{r}", t)
+d_ = DataValidation(type="list", formula1=f"=Wells!$B${GW0}:$B${GWN}")
+ge.add_data_validation(d_)
+d_.add(f"B{E_SET['SHOW']}")
+heading(ge, E_DO - 1, "1.  Test point", 1, 12)
+own = lambda k, n: ei(k, n, True)
+for n, w in enumerate(gas_wells):
+    r = E_DO + n
+    put(ge, r, 1, f"={gwel('WELL', n)}", F_LINK)
+    o = lambda k: own(k, n)
+    top_ = f'IF(ISNUMBER({o("TOP")}),FIXED({o("TOP")},0,TRUE)&" psig","the two-phase range")'
+    c = put(ge, r, 2, f'=IF({o("STATUS")}="NO DATA","No calculation: no OK days in the calibration window, or pressures, temperatures, depths or tubing ID missing on Wells",IF({o("STATUS")}="CHECK COMPOSITION","Composition: "&{o("COMP")},'
+                  f'IF({o("STATUS")}="TWO PHASES","Gas and liquid together at the wellhead: the BHP is not reliable. Raise the IWHP above "&{top_},'
+                  f'IF({o("STATUS")}="NO INJECTIVITY","The calculated BHP is below Wells!PRES: check wellhead temperature, tubing ID and Pres",'
+                  f'IF({o("STATUS")}="SENSITIVE","1 degF at the wellhead moves the BHP by "&FIXED({o("SENS")},0)&" psi: use a calibrated thermometer, or trust the BHP only at higher IWHP (table 2)","BHP and II can be used")))))', F_B, border=NOB)
+    ge.row_dimensions[r].height = 18
+hdr(ge, E0 - 1, 1, "Item")
+for n, w in enumerate(gas_wells):
+    hdr(ge, E0 - 1, 2 + n, f"={gwel('WELL', n)}")
+mw = lambda i: f"$G${E_CP + 2 + i}"
+for n, w in enumerate(gas_wells):
+    o = lambda k: own(k, n)
+    T_ = R_TEST[n]
+    rest = f"(100-{o('CO2')}-{o('H2S')})"
+    mr = f"((28.9647*100*{gwel('GAS_SG', n)}-{o('CO2')}*{mw(0)}-{o('H2S')}*{mw(1)})/{rest})"
+    sg = f"(({o('CO2')}*{mw(0)}+{o('H2S')}*{mw(1)}+{o('C1')}*{mw(2)}+{o('C2')}*{mw(3)})/2896.47)"
+    m0, m1, (f0, f1) = R_MAP[n, 0, 0], R_MAP[n, NMP - 1, NMT - 1], R_FN[n]
+    F = {"STATUS": f'=IF({o("CO2")}+{o("H2S")}>100,"CHECK COMPOSITION",IF(NOT(AND(ISNUMBER({o("Q")}),ISNUMBER({o("H")}),ISNUMBER({o("BHP")}))),"NO DATA",IF({o("PHASE")}="TWO PHASES","TWO PHASES",IF(N({o("DP")})<=0,"NO INJECTIVITY",'
+                   f'IF(N({o("SENS")})>{es("SENS")},"SENSITIVE",IF({o("COMP")}<>"fits","CHECK COMPOSITION","OK"))))))',
+         "Q": "=" + test_q(n), "H": "=" + test_h(n), "T": "=" + gwel("WHT", n), "PRES": "=" + gwel("PRES", n), "CO2": "=N(" + gwel("CO2", n) + ")", "H2S": "=N(" + gwel("H2S", n) + ")",
+         "C1": f"=IF({rest}>0,{rest}-{o('C2')},0)", "C2": f"=IF({rest}>0,{rest}*MAX(0,MIN(1,({mr}-{mw(2)})/({mw(3)}-{mw(2)}))),0)",
+         "COMP": f'=IF({o("CO2")}+{o("H2S")}>100,"CO2 + H2S above 100 %",IF(ABS({sg}-{gwel("GAS_SG", n)})<0.01,"fits","gives gravity "&FIXED({sg},2)))',
+         "PHASE": f'=IF(ISNUMBER(AG_Calc!$F${R_PH[n]}),IF(AG_Calc!$F${R_PH[n]}=1,"TWO PHASES","one phase"),"")',
+         "TOP": f'=IF(SUM(AG_Calc!$F${m0}:$F${m1})=0,"none seen",MAX(SUMPRODUCT(MAX((AG_Calc!$F${m0}:$F${m1}=1)*AG_Calc!$D${m0}:$D${m1})),SUMPRODUCT(MAX((AG_Calc!$F${f0}:$F${f1}=1)*AG_Calc!$D${f0}:$D${f1})))+75)',
+         "RHO0": f"=AG_Calc!${sc(0, 'RHO')}${T_}", "RHO1": "=" + qx("BHP", R_BOT[n]), "BHT": "=" + qx("BHT", T_), "HEAD": "=" + qx("HEAD", T_), "FRIC": "=" + qx("FRIC", T_), "BHP": "=" + qx("BHP", T_),
+         "DP": f'=IF(ISNUMBER({o("BHP")}),{o("BHP")}-{o("PRES")},"")',
+         "II": f'=IF(AND(ISNUMBER({o("DP")}),N({o("DP")})>0),{o("Q")}/({psi_of(n, o("BHP"))}-{RES[n]}),"")',
+         "VEL": f'=IF(ISNUMBER({o("RHO0")}),{o("Q")}*1000000/379.482*AG_Calc!${CL(3 + 5 * n)}${mxr["M"]}/86400/(PI()/4*({gwel("TBG_ID", n)}/12)^2)/{o("RHO0")},"")',
+         "VLIM": f'=IF(ISNUMBER({o("RHO0")}),Operating_Limits!$C$8/SQRT({o("RHO0")}),"")',
+         "SENS": f'=IF(AND(ISNUMBER({qx("BHP", R_DT[n, -10])}),ISNUMBER({qx("BHP", R_DT[n, 10])})),({qx("BHP", R_DT[n, -10])}-{qx("BHP", R_DT[n, 10])})/20,"")',
+         "PQ": f"=Calibration!${CL(CK['PR_RATE'])}${GW0 + n}", "PB": f"=Calibration!${CL(CK['PR_BHP'])}${GW0 + n}", "EB": "=" + qx("BHP", R_PRO[n]),
+         "DB": f'=IF(AND(ISNUMBER({o("PB")}),ISNUMBER({o("EB")})),{o("PB")}-{o("EB")},"")',
+         "PV": f'=IF(ISNUMBER({o("DB")}),IF(ABS({o("DB")})<={es("TOL")},"AGREES","CHECK PVT"),"not run")'}
+    for k, (lab, fm, t) in {
+            "STATUS": ("Status", None, "OK, SENSITIVE (near the critical point), TWO PHASES, NO INJECTIVITY (BHP below reservoir pressure) or CHECK COMPOSITION."),
+            "Q": ("Rate (MMscf/d)", "0.00", "Average of the OK days in the calibration window. The unit MMscf/d is assumed."), "H": ("IWHP (psig)", "#,##0", None), "T": ("Wellhead temperature (degF)", "0", "From Wells!WHT. This is the most important input on this sheet."),
+            "PRES": ("Reservoir pressure (psig)", "#,##0", "From Wells!PRES."), "CO2": ("CO2 (mol%)", "0.0", None), "H2S": ("H2S (mol%)", "0.0", None),
+            "C1": ("CH4 (mol%), from the balance", "0.0", "The rest of the gas is split into CH4 and C2H6 so that the gas gravity on Wells is met."), "C2": ("C2H6 (mol%), from the balance", "0.0", None),
+            "COMP": ("Gas gravity against composition", None, "'fits' = CO2, H2S, CH4 and C2H6 can give the gas gravity you typed."),
+            "PHASE": ("Phase at the wellhead", None, "Stability test of the equation of state at today's IWHP and wellhead temperature."),
+            "TOP": ("One phase at any temperature above (psig)", "#,##0", "Highest pressure with two phases at any wellhead temperature (finer scan than table 6), plus 75 psi for the steps of the scan and the model. Keep the IWHP above it, also at low rates."),
+            "RHO0": ("Density at the wellhead (lb/ft3)", "0.0", "Water is about 64 lb/ft3."), "RHO1": ("Density at mid-perf (lb/ft3)", "0.0", None), "BHT": ("Bottomhole temperature (degF)", "0", "The gas warms by compression on the way down. PROSPER needs its 'Enthalpy Balance' temperature model to see this."),
+            "HEAD": ("Head of the gas column (psi)", "#,##0", None), "FRIC": ("Friction (psi)", "#,##0", "With Wells!TBG_ROUGH and FRIC_MULT."), "BHP": ("BHP (psig)", "#,##0", "IWHP + head - friction."), "DP": ("BHP above reservoir pressure (psi)", "#,##0", None),
+            "II": ("II (MMscf/d per psi)", "0.0000", "Rate / pressure difference, with the change of density and viscosity in the reservoir taken into account (value at reservoir pressure)."),
+            "VEL": ("Velocity at the wellhead (ft/s)", "0.0", None), "VLIM": ("Erosional velocity (ft/s)", "0.0", "C / square root of density, C from Operating_Limits. For information: it does not limit the gas wells there."),
+            "SENS": ("1 degF warmer at the wellhead lowers BHP by (psi)", "0", "Average over \u00b110 degF at the same rate and IWHP."),
+            "PQ": ("PROSPER rate at the same IWHP (MMscf/d)", "0.00", "From 'Run at test IWHP'. Empty until PROSPER has been run."), "PB": ("PROSPER BHP (psig)", "#,##0", None), "EB": ("BHP of this sheet at PROSPER's rate (psig)", "#,##0", "Same rate, same IWHP: only the fluid, friction and temperature models can differ."),
+            "DB": ("PROSPER minus this sheet (psi)", "+#,##0;-#,##0;0", None), "PV": ("Verdict", None, "CHECK PVT: set PROSPER to an equation of state with the components of table 7, and to 'Enthalpy Balance'.")}.items():
+        r = E0 + E_ITEMS.index(k)
+        if n == 0:
+            put(ge, r, 1, lab, F_B if k in ("STATUS", "BHP", "II") else F_CALC)
+            if t:
+                note(ge, f"D{r}", t)
+        c = put(ge, r, 2 + n, F[k], F_B if k in ("STATUS", "BHP", "II") else F_LINK if k in ("Q", "H", "T", "PRES", "CO2", "H2S", "PQ", "PB") else F_CALC, fm)
+        c.alignment = Alignment(horizontal="right", vertical="center") if k not in ("STATUS", "PV", "PHASE", "COMP") else CTR
+_st = E0 + E_ITEMS.index("STATUS")
+for v_, stl in (("OK", GOOD), ("SENSITIVE", SERIOUS), ("TWO PHASES", BAD), ("NO INJECTIVITY", BAD), ("CHECK COMPOSITION", WARN), ("NO DATA", NEUTRAL)):
+    chip(ge, f"B{_st}:{G2[-1]}{_st}", v_, stl)
+_r = E0 + E_ITEMS.index("PHASE")
+chip(ge, f"B{_r}:{G2[-1]}{_r}", "TWO PHASES", BAD)
+_r = E0 + E_ITEMS.index("PV")
+for v_, stl in (("AGREES", GOOD), ("CHECK PVT", SERIOUS), ("not run", NEUTRAL)):
+    chip(ge, f"B{_r}:{G2[-1]}{_r}", v_, stl)
+
+
+def two_heads(r, first, groups):
+    """Header over pairs of columns, one column per gas well."""
+    hdr(ge, r - 1, 1, first)
+    hdr(ge, r - 2, 1, "", dark=True)
+    ge.row_dimensions[r - 2].height = 28
+    for g_, t in enumerate(groups):
+        group(ge, r - 2, 2 + NG * g_, 1 + NG * (g_ + 1), t)
+        for n, w in enumerate(gas_wells):
+            hdr(ge, r - 1, 2 + NG * g_ + n, f"={gwel('WELL', n)}")
+
+
+heading(ge, E_IW - 3, "2.  Rate at each IWHP, at today's wellhead temperature and II", 1, 12)
+two_heads(E_IW, "IWHP (psig), type your own", ("Rate (MMscf/d)", "BHP (psig)", "Against today (MMscf/d)", "1 degF moves BHP by (psi)"))
+for i, h_ in enumerate(IW_):
+    r = E_IW + i
+    put(ge, r, 1, h_, F_IN, "#,##0", FILL_IN).alignment = CTR
+    for n, w in enumerate(gas_wells):
+        q_ = f"${CL(2 + n)}{r}"
+        put(ge, r, 2 + n, "=" + solved(R_IW[n, i]), F_B, "0.0")
+        put(ge, r, 2 + NG + n, f'=IF(ISNUMBER({q_}),{line_p(n, q_)},"")', F_CALC, "#,##0")
+        put(ge, r, 2 + 2 * NG + n, f'=IF(AND(ISNUMBER({q_}),ISNUMBER({own("Q", n)})),{q_}-{own("Q", n)},"")', F_CALC, "+0.0;-0.0;0.0")
+        put(ge, r, 2 + 3 * NG + n, f'=IF(AND(ISNUMBER({q_}),ISNUMBER({qx("BHP", R_IS[n, i])})),{qx("BHP", R_IW[n, i])}-{qx("BHP", R_IS[n, i])},"")', F_CALC, "0")
+        chip_if(ge, f"{CL(2 + n)}{r}", f"AND(ISNUMBER({CL(2 + n)}{r}),$A{r}<N({own('TOP', n)}))", SERIOUS)
+        chip_if(ge, f"{CL(2 + 3 * NG + n)}{r}", f"N({CL(2 + 3 * NG + n)}{r})>$B${E_SET['SENS']}", SERIOUS)
+note(ge, f"A{E_IW + len(IW_)}", "Orange rate = two phases are possible at that IWHP. Orange psi = SENSITIVE. The maximum IWHP is on Operating_Limits; this table does not look at limits.")
+heading(ge, E_DT - 3, "3.  Effect of the wellhead temperature (summer, winter, thermometer error)", 1, 12)
+two_heads(E_DT, "Wellhead temperature against Wells!WHT (degF)", ("BHP at today's rate (psig)", "Rate at today's IWHP (MMscf/d)", "Rate against today (MMscf/d)"))
+for i, d in enumerate(DT_):
+    r = E_DT + i
+    put(ge, r, 1, d, F_CALC, "+0;-0;0").alignment = CTR
+    for n, w in enumerate(gas_wells):
+        put(ge, r, 2 + n, "=" + qx("BHP", R_DT[n, d]), F_CALC, "#,##0")
+        q_ = f"${CL(2 + NG + n)}{r}"
+        put(ge, r, 2 + NG + n, f'=IF(ISNUMBER({own("II", n)}),{own("Q", n)},"")' if d == 0 else "=" + solved(R_QT[n, d]), F_B, "0.0")
+        put(ge, r, 2 + 2 * NG + n, f'=IF(AND(ISNUMBER({q_}),ISNUMBER({own("Q", n)})),{q_}-{own("Q", n)},"")', F_CALC, "+0.0;-0.0;0.0")
+heading(ge, E_CO - 3, "4.  Effect of the composition, at today's rate and IWHP", 1, 12)
+two_heads(E_CO, "Change (CO2 takes up the difference)", ("BHP (psig)", "Against today (psi)"))
+for v, t in ((1, "H2S higher"), (2, "H2S lower"), (3, "Light ends higher"), (4, "Light ends lower")):
+    r = E_CO + v - 1
+    put(ge, r, 1, f'="{t} by "&{es("DZ")}&" mol%"', F_CALC)
+    for n, w in enumerate(gas_wells):
+        put(ge, r, 2 + n, "=" + qx("BHP", R_CO[n, v]), F_CALC, "#,##0")
+        put(ge, r, 2 + NG + n, f'=IF(AND(ISNUMBER({CL(2 + n)}{r}),ISNUMBER({own("BHP", n)})),{CL(2 + n)}{r}-{own("BHP", n)},"")', F_CALC, "+#,##0;-#,##0;0")
+heading(ge, E_PR - 3, "5.  From wellhead to mid-perf, selected well", 1, 12)
+put(ge, E_PR - 2, 1, f'={es("SHOW")}&" at the test point"', F_B, border=NOB)
+for j, h in enumerate(("Depth, TVD (ft)", "Pressure (psig)", "Gas temperature (degF)", "Density (lb/ft3)", "Earth temperature (degF)"), 1):
+    hdr(ge, E_PR - 1, j, h)
+ge.row_dimensions[E_PR - 1].height = 30
+for i in range(NPR):
+    r = E_PR + i
+    put(ge, r, 1, f"={i}/{NPR - 1}*{_ps('Wells', 'TVD_PERF')}", F_CALC, "#,##0").alignment = CTR
+    put(ge, r, 2, "=" + (_ps("Calibration", "TEST_WHP") if i == 0 else qx("BHP", R_PF[i - 1])), F_CALC, "#,##0")
+    put(ge, r, 3, "=" + (_ps("Wells", "WHT") if i == 0 else qx("BHT", R_PF[i - 1])), F_CALC, "0.0")
+    put(ge, r, 4, "=" + qx("BHP", R_PD[i]), F_CALC, "0.0")
+    put(ge, r, 5, f"={es('TS')}+{i}/{NPR - 1}*({_ps('Wells', 'TRES')}-{es('TS')})", F_CALC, "0.0")
+heading(ge, E_MAP - 3, "6.  Phase check: where gas and liquid can stand together", 1, 12)
+note(ge, f"A{E_MAP - 2}", "Dark frame = nearest to today's test point. Between the two-phase cells and high pressure lies the dense phase: heavy like a liquid, but one phase. Never let the wellhead fall into the two-phase cells.")
+for n, w in enumerate(gas_wells):
+    mt = map_top(n)
+    ge.row_dimensions[mt].height = 28
+    hdr(ge, mt, 1, f'={gwel("WELL", n)}&": IWHP (psig) down, wellhead temperature (degF) across"')
+    for j in range(NMT):
+        c = put(ge, mt, 2 + j, 70 + 10 * j if n == 0 else f"={CL(2 + j)}{map_top(0)}", F_IN if n == 0 else F_CALC, "0", FILL_IN if n == 0 else FILL_H)
+        c.alignment = CTR
+    for i in range(NMP):
+        r = mt + 1 + i
+        put(ge, r, 1, 850 + 50 * i if n == 0 else f"=A{map_top(0) + 1 + i}", F_IN if n == 0 else F_CALC, "#,##0", FILL_IN if n == 0 else None).alignment = CTR
+        for j in range(NMT):
+            m_ = f"AG_Calc!$F${R_MAP[n, i, j]}"
+            put(ge, r, 2 + j, f'=IF(ISNUMBER({m_}),IF({m_}=1,"two phases","one"),"")', F_N).alignment = CTR
+    rg = f"B{mt + 1}:{CL(1 + NMT)}{mt + NMP}"
+    near_ = (f"AND(ABS(B${mt}-{own('T', n)})<=(${CL(1 + NMT)}${mt}-$B${mt})/{2 * (NMT - 1)},ABS($A{mt + 1}-{own('H', n)})<=($A${mt + NMP}-$A${mt + 1})/{2 * (NMP - 1)})")
+    _k = Side(style="thin", color=INK)
+    ge.conditional_formatting.add(rg, FormulaRule(formula=[near_], border=Border(left=_k, right=_k, top=_k, bottom=_k)))
+    chip(ge, rg, "two phases", SERIOUS)
+heading(ge, E_CP, "7.  Components: use the same in PROSPER's equation-of-state input (Peng-Robinson)", 1, 13)
+for j, h in enumerate(["Component"] + [f"{w} (mol%)" for w in gas_wells] + ["Tc (degF)", "Pc (psia)", "Acentric factor", "Molecular weight", "Vc (ft3/lbmol)", "Volume constant c1", "kij with CO2", "kij with H2S", "kij with CH4", "kij with C2H6"], 1):
+    hdr(ge, E_CP + 1, j, h)
+ge.row_dimensions[E_CP + 1].height = 30
+KIJ_ = [[0, .0974, .105, .130], [.0974, 0, .080, .0833], [.105, .080, 0, .003], [.130, .0833, .003, 0]]
+for i, (nm, tc, pc, w_, mw_, vc, c1_) in enumerate((("CO2", 87.91, 1069.99, .22394, 44.0095, 1.5071, .0070), ("H2S", 212.45, 1305.3, .1005, 34.0809, 1.5726, .0112), ("CH4", -116.66, 667.06, .01142, 16.0428, 1.5778, .0116), ("C2H6", 89.91, 706.65, .0995, 30.069, 2.3336, .0100))):
+    r = E_CP + 2 + i
+    put(ge, r, 1, nm, F_B)
+    for n in range(NG):
+        put(ge, r, 2 + n, "=" + own(("CO2", "H2S", "C1", "C2")[i], n), F_CALC, "0.00")
+    for j, (v, fm) in enumerate(((tc, "0.0"), (pc, "#,##0.0"), (w_, "0.0000"), (mw_, "0.000"), (vc, "0.000"), (c1_, "0.0000"))):
+        put(ge, r, 4 + j, v, F_IN, fm)
+    for j in range(4):
+        put(ge, r, 10 + j, KIJ_[i][j] if j > i else f"={CL(10 + i)}{E_CP + 2 + j}" if j < i else 0, F_IN if j > i else F_CALC, "0.0000")
+note(ge, f"A{E_CP + 6}", "c1 belongs to the volume correction used here (Abudour et al.), fitted to pure-component reference densities. It is NOT PROSPER's volume shift: there, use PROSPER's own shift and compare the BHP in table 1.")
+note(ge, f"A{E_CP + 7}", "Not covered: water and hydrates (keep the gas dry), corrosion, air or nitrogen in the gas, and choke loss below the IWHP gauge.")
+
+# charts: working columns far right, #N/A = no point on purpose
+XC = 30
+xcol = lambda j: CL(XC + j)
+for j, h in enumerate(["IWHP"] + [f"{w}" for w in gas_wells] + ["Today, IWHP"] + [f"{w} today" for w in gas_wells] + ["Wellhead temp"] + [f"{w}  " for w in gas_wells]):
+    hdr(ge, 4, XC + j, h, 12)
+for i in range(len(IW_)):
+    put(ge, 5 + i, XC, f"=$A${E_IW + i}", F_N, "0", border=NOB)
+    for n in range(NG):
+        put(ge, 5 + i, XC + 1 + n, f"=IF(ISNUMBER(${CL(2 + n)}${E_IW + i}),${CL(2 + n)}${E_IW + i},NA())", F_N, "0.0", border=NOB)
+for m in range(NG):
+    put(ge, 5 + m, XC + 1 + NG, f'=IF(ISNUMBER({own("H", m)}),{own("H", m)},0)', F_N, "0", border=NOB)
+    for n in range(NG):
+        put(ge, 5 + m, XC + 2 + NG + n, f'=IF(ISNUMBER({own("Q", n)}),{own("Q", n)},NA())' if m == n else "=NA()", F_N, "0.0", border=NOB)
+for i in range(len(DT_)):
+    put(ge, 5 + i, XC + 2 + 2 * NG, f"={own('T', 0)}+$A${E_DT + i}", F_N, "0", border=NOB)
+    for n in range(NG):
+        put(ge, 5 + i, XC + 3 + 2 * NG + n, f"=IF(ISNUMBER(${CL(2 + NG + n)}${E_DT + i}),${CL(2 + NG + n)}${E_DT + i},NA())", F_N, "0.0", border=NOB)
+ge.conditional_formatting.add(f"{xcol(0)}5:{xcol(3 + 3 * NG)}14", FormulaRule(formula=[f"ISNA({xcol(0)}5)"], font=Font(name=FONT, color="E3E8EF")))
+GCOL = ["257DE0", "F47230"]
+
+
+def xy_chart(ws, title, x_cm, row, series, xt, yt, w=16, h=9, y0=None, yrev=False, fmx="#,##0", fmy="#,##0"):
+    """series = (x column, y column, first row, last row, kind line/marker, colour); the title comes from the header row above."""
+    c = ScatterChart()
+    c.title, c.x_axis.title, c.y_axis.title = title, xt, yt
+    for xc, yc, r1, r2, kind, colr, hd in series:
+        s_ = Series(Reference(ws, min_col=yc, min_row=r1, max_row=r2), Reference(ws, min_col=xc, min_row=r1, max_row=r2), title=hd)
+        style_series(s_, kind, colr, 2 if kind == "line" else 9)
+        c.series.append(s_)
+    c.height, c.width = h, w
+    chart_style(c)
+    c.x_axis.number_format, c.y_axis.number_format = fmx, fmy
+    if y0 is not None:
+        c.y_axis.scaling.min = y0
+    if yrev:
+        c.y_axis.scaling.orientation = "maxMin"
+    c.roundedCorners = False
+    c.title.overlay = c.x_axis.title.overlay = c.y_axis.title.overlay = c.legend.overlay = False
+    c.x_axis.delete = c.y_axis.delete = False
+    if len(series) == 1:
+        c.legend = None
+    ws.add_chart(c, at_cm(ws, x_cm, row, w, h))
+    return c
+
+
+def col_cm(ws, c):                                    # left edge of a column, cm
+    return sum(int((ws.column_dimensions[CL(i)].width or 8.43) * 7 + 5) for i in range(1, c)) / 96 * 2.54
+
+
+_x0 = col_cm(ge, 11)
+xy_chart(ge, "Rate against IWHP", _x0, E_IW - 3, [(XC, XC + 1 + n, 5, 4 + len(IW_), "line", GCOL[n], w) for n, w in enumerate(gas_wells)] +
+         [(XC + 1 + NG, XC + 2 + NG + n, 5, 4 + NG, "marker", GCOL[n], f"{w} today") for n, w in enumerate(gas_wells)], "IWHP (psig)", "Rate (MMscf/d)", y0=0, fmy="0").x_axis.scaling.min = 1000
+xy_chart(ge, "Rate at today's IWHP against wellhead temperature", _x0 + 16.6, E_IW - 3, [(XC + 2 + 2 * NG, XC + 3 + 2 * NG + n, 5, 4 + len(DT_), "line", GCOL[n], w) for n, w in enumerate(gas_wells)], "Wellhead temperature (degF)", "Rate (MMscf/d)", y0=0, fmy="0")
+xy_chart(ge, "Pressure against depth, selected well", _x0, E_CO, [(2, 1, E_PR, E_PR + NPR - 1, "line", GCOL[0], "Pressure")], "Pressure (psig)", "Depth, TVD (ft)", h=10, y0=0, yrev=True)
+xy_chart(ge, "Temperature against depth, selected well", _x0 + 16.6, E_CO, [(3, 1, E_PR, E_PR + NPR - 1, "line", GCOL[0], "Gas"), (5, 1, E_PR, E_PR + NPR - 1, "line", MUTED, "Earth")], "Temperature (degF)", "Depth, TVD (ft)", h=10, y0=0, yrev=True)
+ge.freeze_panes = "B4"
+finish(ge, 90)
+
+# ---------------------------------------------------------------- AG_SRIT_Data
+band(gd, "Acid-gas SRIT data  \u00b7  one row per approved step", len(GDC))
+note(gd, "A2", "Type or paste into columns A to H only. Rate in MMscf/d, surface readings only: the BHP comes from the equation of state on Acid_Gas_EOS. The wellhead temperature is required for every step. Same well and same date = one test.")
+note(gd, "A3", "The rows marked EXAMPLE are not RLIC data: clear them (A to H) before you enter real tests.")
+for c1, c2, t in ((9, 16, "Calculated"), (17, 24, "Working columns")):
+    group(gd, 3, c1, c2, t)
+for j, (k, h, w, f_) in enumerate(GDC, 1):
+    hdr(gd, 4, j, h, w)
+    c = gd.cell(5, j, k)
+    c.font, c.fill, c.alignment = F_KEY, FILL_KEY, Alignment(horizontal="center")
+gd.row_dimensions[4].height = 58
+G_BY = 11                                             # by-well table on AG_SRIT: first row
+G_T0 = G_BY + NG + 25                                 # test table: first row
+GTC = [("AT_WELL", "Well", None), ("AT_DATE", "Test date", "dd-mmm-yyyy"), ("AT_NO", "Test no.", "0"), ("AT_RESULT", "Result", None), ("AT_N", "Steps used", "0"), ("AT_II", "II (MMscf/d per psi)", "0.0000"), ("AT_PM", "\u00b1 (95 %)", "0.0000"),
+       ("AT_PRES", "Reservoir pressure (psig)", "#,##0"), ("AT_PRPM", "\u00b1 (95 %)", "0"), ("AT_II2", "II if the wellhead were warmer", "0.0000"), ("AT_PRES2", "Reservoir pressure if warmer (psig)", "#,##0"),
+       ("AT_HMIN", "Lowest IWHP (psig)", "#,##0"), ("AT_TOP", "One phase above (psig)", "#,##0"), ("AT_QMAX", "Highest rate (MMscf/d)", "0.0"), ("AT_DATA", "Data", None), ("AT_USE", "Usable?", None),
+       ("AT_WN", "Gas well no.", "0"), ("AT_SX", "Sum q", "0.00"), ("AT_SXX", "Sum q2", "0.00"), ("AT_SY", "Sum y", "0.0"), ("AT_SXY", "Sum q y", "0.0"), ("AT_SYY", "Sum y2", "0"), ("AT_SY2", "Sum y, warmer", "0.0"), ("AT_SXY2", "Sum q y, warmer", "0.0"),
+       ("AT_B", "Slope", "0.000"), ("AT_B2", "Slope, warmer", "0.000"), ("AT_SE", "Scatter (psi)", "0.0"), ("AT_OKD", "Date if usable", "0")]
+GT = {k: CL(i) for i, (k, *_r) in enumerate(GTC, 1)}
+gtr = lambda k: f"AG_SRIT!${GT[k]}${G_T0}:${GT[k]}${G_T0 + NGT - 1}"
+GEX = [(gas_wells[0], dt.date(2026, 4, 14), i + 1, *x, "EXAMPLE - made up: low IWHP, near the critical point") for i, x in enumerate(((12, 1066, 96), (15, 1084, 97), (18, 1109, 98), (21, 1145, 99), (24, 1199, 100)))] + \
+      [(gas_wells[0], dt.date(2026, 10, 20), i + 1, *x, "EXAMPLE - made up: higher IWHP, dense phase") for i, x in enumerate(((28, 1283, 100), (30, 1336, 100), (32, 1401, 100), (34, 1470, 100), (36.5, 1571, 100)))]
+for i in range(NGS):
+    r = GD0 + i
+    V = {k: f"${a}{r}" for k, a in GC.items()}
+    ex = GEX[i] if i < len(GEX) else None
+    vals = dict(zip(("AS_WELL", "AS_DATE", "AS_STEP", "AS_RATE", "AS_WHP", "AS_WHT"), ex[:6]), AS_USE="Y", AS_NOTE=ex[6]) if ex else {}
+    for j, (k, h, w, f_) in enumerate(GDC[:8], 1):
+        c = put(gd, r, j, vals.get(k), F_IN, f_, border=ROWLINE)
+        if k in ("AS_WELL", "AS_DATE", "AS_STEP", "AS_USE"):
+            c.alignment = Alignment(horizontal="center")
+    a, b, up = R_SR + 2 * i, R_SR + 2 * i + 1, r - 1
+    prev = f"$A$5:$A{up},{V['AS_WELL']},$B$5:$B{up},{V['AS_DATE']}"
+    Tc_ = GC["AS_TEST"]
+    good = f"{V['AS_OK']}=1"
+    per_well = lambda f_: f"IF({V['AS_WN']}=1,{f_(0)},{f_(1)})" if NG == 2 else f_(0)
+    tt = f"INDEX({gtr('AT_B')},{V['AS_TEST']})"
+    mean = lambda k: f"INDEX({gtr(k)},{V['AS_TEST']})/INDEX({gtr('AT_N')},{V['AS_TEST']})"
+    F = {"AS_TEST": f'=IF(AND({V["AS_WELL"]}<>"",ISNUMBER({V["AS_DATE"]})),IF(COUNTIFS({prev})=0,MAX(${Tc_}$5:${Tc_}{up})+1,SUMIFS(${Tc_}$5:${Tc_}{up},{prev})/COUNTIFS({prev})),"")',
+         "AS_WN": f'=IF({V["AS_WELL"]}="","",IFERROR(MATCH({V["AS_WELL"]},Wells!$B${GW0}:$B${GWN},0),""))',
+         "AS_FRIC": f"={qx('FRIC', a)}", "AS_BHT": f"={qx('BHT', a)}", "AS_BHP": f"={qx('BHP', a)}", "AS_BHP2": f"={qx('BHP', b)}",
+         "AS_OK": f'=IF(AND(ISNUMBER({V["AS_TEST"]}),ISNUMBER({V["AS_BHP"]}),ISNUMBER({V["AS_BHP2"]})),IF(AND(UPPER({V["AS_USE"]})<>"N",{V["AS_TEST"]}<={NGT}),1,0),0)',
+         "AS_Y": f'=IF({good},{per_well(lambda n: psi_of(n, V["AS_BHP"]))},"")', "AS_Y2": f'=IF({good},{per_well(lambda n: psi_of(n, V["AS_BHP2"]))},"")',
+         "AS_QQ": f'=IF({good},{V["AS_RATE"]}^2,"")', "AS_QY": f'=IF({good},{V["AS_RATE"]}*{V["AS_Y"]},"")', "AS_YY": f'=IF({good},{V["AS_Y"]}^2,"")', "AS_QY2": f'=IF({good},{V["AS_RATE"]}*{V["AS_Y2"]},"")',
+         "AS_LINE": f'=IF({good},IF(ISNUMBER({tt}),{per_well(lambda n: p_of(n, f"({mean("AT_SY")}+{tt}*({V["AS_RATE"]}-{mean("AT_SX")}))"))},""),"")',
+         "AS_MISS": f'=IF(ISNUMBER({V["AS_LINE"]}),{V["AS_BHP"]}-{V["AS_LINE"]},"")',
+         "AS_STATUS": f'=IF(COUNTA($A{r}:$F{r})=0,"",IF(AND(ISNUMBER({V["AS_RATE"]}),ISNUMBER({V["AS_WHP"]}),NOT(ISNUMBER({V["AS_WHT"]}))),"TEMPERATURE?",IF(NOT(AND(ISNUMBER({V["AS_TEST"]}),ISNUMBER({V["AS_BHP"]}))),"CHECK ROW",IF({V["AS_OK"]}=0,"not used",'
+                      f'IF({V["AS_WHP"]}<N({per_well(lambda n: ei("TOP", n))}),"2 PHASES POSSIBLE","used")))))'}
+    for j, (k, h, w, f_) in enumerate(GDC, 1):
+        if j > 8:
+            c = put(gd, r, j, F[k], F_LINK if k in ("AS_FRIC", "AS_BHT", "AS_BHP", "AS_BHP2") else F_N if j > 16 else F_CALC, f_, border=ROWLINE)
+            if k in ("AS_TEST", "AS_STATUS"):
+                c.alignment = Alignment(horizontal="center")
+for col_, lst in (("A", f"=Wells!$B${GW0}:$B${GWN}"), ("G", '"Y,N"')):
+    d_ = DataValidation(type="list", formula1=lst, allow_blank=True)
+    gd.add_data_validation(d_)
+    d_.add(f"{col_}{GD0}:{col_}{GD1}")
+for v_, st__ in (("used", GOOD), ("2 PHASES POSSIBLE", SERIOUS), ("not used", NEUTRAL), ("CHECK ROW", BAD), ("TEMPERATURE?", BAD)):
+    chip(gd, f"{GC['AS_STATUS']}{GD0}:{GC['AS_STATUS']}{GD1}", v_, st__)
+chip_if(gd, f"H{GD0}:H{GD1}", f'LEFT(H{GD0},7)="EXAMPLE"', WARN)
+gd.freeze_panes = f"D{GD0}"
+finish(gd, 90)
+
+# ---------------------------------------------------------------- AG_SRIT
+band(gs, "Acid-gas SRIT analysis  \u00b7  II, reservoir pressure, and whether the test can be trusted", 16)
+note(gs, "A2", "Each test: a straight line through BHP and rate gives reservoir pressure and II, as for the water wells. The BHP is calculated from surface readings, so the wellhead temperature decides how good the test is.")
+note(gs, "A3", "Every test is therefore calculated twice: as typed, and with the wellhead warmer by the error in B5. When II or reservoir pressure moves too far, the test is marked TEMPERATURE-SENSITIVE and not used.")
+for c_ in range(1, len(GTC) + 1):
+    gs.column_dimensions[CL(c_)].width = 13
+gs.column_dimensions["A"].width = 44
+gs.column_dimensions["D"].width = 26
+hdr(gs, 4, 1, "Settings")
+hdr(gs, 4, 2, "Value")
+for r, lab, v, fm, t in ((5, "Error of the wellhead thermometer (degF)", 1, "0.0", "Assumed. A calibrated transmitter in a thermowell can hold 1 degF; a strap-on sensor often cannot."),
+                         (6, "Reservoir pressure may move by at most (psi)", 100, "0", "Assumed. II may move by at most 25 %.")):
+    put(gs, r, 1, lab, F_CALC)
+    put(gs, r, 2, v, F_IN, fm, FILL_ASSUME).alignment = CTR
+    note(gs, f"D{r}", t)
+note(gs, "A7", "The \u00b1 covers scatter only. Against the CoolProp reference equations the model itself makes II 10 to 12 % too low (60 % CO2, 30 % H2S, 90 to 100 F): compare one test with the next.")
+heading(gs, G_BY - 3, "1.  By well: latest test that can be used", 1, 16)
+for c1, c2, t in ((1, 3, ""), (4, 9, "Latest usable test"), (10, 13, "Model today"), (14, 16, "")):
+    group(gs, G_BY - 2, c1, c2, t)
+for j, h in enumerate(("Well", "Tests", "Usable tests", "What to do", "Test date", "II (MMscf/d per psi)", "\u00b1 (95 %)", "Reservoir pressure (psig)", "\u00b1 (95 %)", "Wells!PRES (psig)", "SRIT minus Wells!PRES (psi)", "II today", "SRIT II against today", "Data", "", "Test no."), 1):
+    hdr(gs, G_BY - 1, j, h)
+gs.row_dimensions[G_BY - 1].height = 44
+gtl = lambda k: gtr(k).replace("AG_SRIT!", "")
+for n, w in enumerate(gas_wells):
+    r = G_BY + n
+    at = lambda k: f"INDEX({gtl(k)},$P{r})"
+    has = f"N($P{r})>0"
+    put(gs, r, 1, f"={gwel('WELL', n)}", F_LINK)
+    put(gs, r, 2, f"=COUNTIF({gtl('AT_WELL')},$A{r})", F_CALC, "0").alignment = CTR
+    put(gs, r, 3, f"=SUMPRODUCT(({gtl('AT_WELL')}=$A{r})*({gtl('AT_OKD')}>0))", F_CALC, "0").alignment = CTR
+    put(gs, r, 16, f"=SUMPRODUCT(MAX(({gtl('AT_WELL')}=$A{r})*({gtl('AT_OKD')}>0)*({gtl('AT_OKD')}=SUMPRODUCT(MAX(({gtl('AT_WELL')}=$A{r})*{gtl('AT_OKD')})))*{gtl('AT_NO')}))", F_N, "0")
+    for c_, k, fm in ((5, "AT_DATE", "dd-mmm-yyyy"), (6, "AT_II", "0.0000"), (7, "AT_PM", "0.0000"), (8, "AT_PRES", "#,##0"), (9, "AT_PRPM", "0"), (14, "AT_DATA", None)):
+        put(gs, r, c_, f'=IF({has},{at(k)},"")', F_CALC, fm).alignment = CTR if c_ in (5, 14) else Alignment(horizontal="right", vertical="center")
+    put(gs, r, 10, f"={gwel('PRES', n)}", F_LINK, "#,##0")
+    put(gs, r, 11, f'=IF(ISNUMBER(H{r}),H{r}-J{r},"")', F_CALC, "+#,##0;-#,##0;0")
+    put(gs, r, 12, f"={ei('II', n)}", F_LINK, "0.0000")
+    put(gs, r, 13, f'=IF(AND(ISNUMBER(F{r}),ISNUMBER(L{r})),F{r}/L{r}-1,"")', F_CALC, "+0.0%;-0.0%;0.0%")
+    put(gs, r, 15, None)
+    put(gs, r, 4, f'=IF(B{r}=0,"Enter tests",IF(C{r}=0,"No usable test: see note",IF(N{r}="EXAMPLE","EXAMPLE data",IF(ABS(K{r})<=$B$6,"Pres agrees","Set Wells!PRES to "&ROUND(H{r},0)))))', F_B)
+    for c_ in (1, 4, 10, 11, 12, 13, 16):
+        gs.cell(r, c_).alignment = Alignment(horizontal="left" if c_ in (1, 4) else "right", vertical="center")
+    gs.row_dimensions[r].height = 18
+_nt = G_BY + NG
+note(gs, f"A{_nt}", "No usable test? Repeat it with all steps at higher IWHP, on a cool day, and with a calibrated wellhead thermometer; table 2 on Acid_Gas_EOS shows from which IWHP 1 degF stops mattering. A downhole gauge would end the question.")
+heading(gs, G_T0 - 4, "2.  All tests", 1, 16)
+for c1, c2, t in ((1, 5, "Test"), (6, 9, "Straight line, as typed"), (10, 11, "With the thermometer error"), (12, 13, "Phase"), (14, 16, ""), (17, 28, "Working columns")):
+    group(gs, G_T0 - 3, c1, c2, t)
+for j, (k, h, f_) in enumerate(GTC, 1):
+    hdr(gs, G_T0 - 2, j, h)
+    c = gs.cell(G_T0 - 1, j, k)
+    c.font, c.fill, c.alignment = F_KEY, FILL_KEY, Alignment(horizontal="center")
+gs.row_dimensions[G_T0 - 2].height = 44
+for i in range(NGT):
+    r = G_T0 + i
+    V = {k: f"${a}{r}" for k, a in GT.items()}
+    k_, on = V["AT_NO"], f'{V["AT_WELL"]}=""'
+    sm_ = lambda k: f'=IF({on},"",SUMIFS({gdr(k)},{gdr("AS_TEST")},{k_},{gdr("AS_OK")},1))'
+    N_, den = V["AT_N"], f"({V['AT_N']}*{V['AT_SXX']}-{V['AT_SX']}^2)"
+    pw = lambda e: f"IF({V['AT_WN']}=1,{p_of(0, e)},{p_of(1, e)})" if NG == 2 else p_of(0, e)
+    F = {"AT_WELL": f'=IFERROR(INDEX({gdr("AS_WELL")},MATCH({k_},{gdr("AS_TEST")},0)),"")', "AT_DATE": f'=IFERROR(INDEX({gdr("AS_DATE")},MATCH({k_},{gdr("AS_TEST")},0)),"")', "AT_NO": i + 1,
+         "AT_WN": f'=IF({on},"",IFERROR(MATCH({V["AT_WELL"]},Wells!$B${GW0}:$B${GWN},0),""))', "AT_N": f'=IF({on},"",COUNTIFS({gdr("AS_TEST")},{k_},{gdr("AS_OK")},1))',
+         "AT_SX": sm_("AS_RATE"), "AT_SXX": sm_("AS_QQ"), "AT_SY": sm_("AS_Y"), "AT_SXY": sm_("AS_QY"), "AT_SYY": sm_("AS_YY"), "AT_SY2": sm_("AS_Y2"), "AT_SXY2": sm_("AS_QY2"),
+         "AT_B": f'=IF({on},"",IF({N_}>=2,IF({den}>0,({N_}*{V["AT_SXY"]}-{V["AT_SX"]}*{V["AT_SY"]})/{den},""),""))', "AT_B2": f'=IF({on},"",IF({N_}>=2,IF({den}>0,({N_}*{V["AT_SXY2"]}-{V["AT_SX"]}*{V["AT_SY2"]})/{den},""),""))',
+         "AT_SE": f'=IF(ISNUMBER({V["AT_B"]}),IF({N_}>=3,SQRT(MAX(0,{V["AT_SYY"]}-({V["AT_SY"]}-{V["AT_B"]}*{V["AT_SX"]})/{N_}*{V["AT_SY"]}-{V["AT_B"]}*{V["AT_SXY"]})/({N_}-2)),""),"")',
+         "AT_II": f'=IF(AND(ISNUMBER({V["AT_B"]}),N({N_})>=3),IF({V["AT_B"]}>0,1/{V["AT_B"]},""),"")', "AT_II2": f'=IF(AND(ISNUMBER({V["AT_B2"]}),N({N_})>=3),IF({V["AT_B2"]}>0,1/{V["AT_B2"]},"negative"),"")',
+         "AT_PM": f'=IF(ISNUMBER({V["AT_II"]}),TINV(0.05,{N_}-2)*{V["AT_SE"]}*SQRT({N_}/{den})*{V["AT_II"]}^2,"")', "AT_PRPM": f'=IF(ISNUMBER({V["AT_II"]}),TINV(0.05,{N_}-2)*{V["AT_SE"]}*SQRT({V["AT_SXX"]}/{den}),"")',
+         "AT_PRES": f'=IF(AND(ISNUMBER({V["AT_II"]}),N({V["AT_SY"]})-N({V["AT_B"]})*N({V["AT_SX"]})>0),{pw("((" + V["AT_SY"] + "-" + V["AT_B"] + "*" + V["AT_SX"] + ")/" + N_ + ")")},"")',
+         "AT_PRES2": f'=IF(AND(ISNUMBER({V["AT_II2"]}),N({V["AT_SY2"]})-N({V["AT_B2"]})*N({V["AT_SX"]})>0),{pw("((" + V["AT_SY2"] + "-" + V["AT_B2"] + "*" + V["AT_SX"] + ")/" + N_ + ")")},"")',
+         "AT_HMIN": f'=IF(N({N_})>0,IFERROR(100000-SUMPRODUCT(MAX(({gdr("AS_TEST")}={k_})*({gdr("AS_OK")}=1)*(100000-{gdr("AS_WHP")}))),""),"")',
+         "AT_TOP": f'=IF({on},"",IF(ISNUMBER({V["AT_WN"]}),IF({V["AT_WN"]}=1,{ei("TOP", 0)},{ei("TOP", NG - 1)}),""))',
+         "AT_QMAX": f'=IF(N({N_})>0,IFERROR(SUMPRODUCT(MAX(({gdr("AS_TEST")}={k_})*({gdr("AS_OK")}=1)*{gdr("AS_RATE")})),""),"")',
+         "AT_DATA": f'=IF({on},"",IF(COUNTIFS({gdr("AS_TEST")},{k_},{gdr("AS_NOTE")},"EXAMPLE*")>0,"EXAMPLE","real"))',
+         "AT_RESULT": f'=IF({on},"",IF({N_}<3,"TOO FEW STEPS",IF(N({V["AT_HMIN"]})<N({V["AT_TOP"]}),"2 PHASES POSSIBLE",IF(NOT(ISNUMBER({V["AT_PRES"]})),"NOT POSSIBLE",IF(NOT(ISNUMBER({V["AT_PRES2"]})),"TEMPERATURE-SENSITIVE",'
+                      f'IF(OR(ABS({V["AT_PRES2"]}-{V["AT_PRES"]})>$B$6,ABS({V["AT_II2"]}/{V["AT_II"]}-1)>0.25),"TEMPERATURE-SENSITIVE",IF(OR({V["AT_PRPM"]}>$B$6,{V["AT_PM"]}>0.5*{V["AT_II"]}),"WEAK","GOOD")))))))',
+         "AT_USE": f'=IF({on},"",IF({V["AT_RESULT"]}="GOOD","YES","no"))', "AT_OKD": f'=IF({V["AT_RESULT"]}="GOOD",{V["AT_DATE"]},0)'}
+    for j, (k, h, f_) in enumerate(GTC, 1):
+        c = put(gs, r, j, F[k], F_N if j > 16 else F_B if k in ("AT_II", "AT_PRES") else F_CALC, f_, border=ROWLINE)
+        c.alignment = CTR if k in ("AT_DATE", "AT_NO", "AT_RESULT", "AT_N", "AT_DATA", "AT_USE") else Alignment(horizontal="left", indent=1) if k == "AT_WELL" else Alignment(horizontal="right")
+_rs = f"{GT['AT_RESULT']}{G_T0}:{GT['AT_RESULT']}{G_T0 + NGT - 1}"
+for v_, stl in (("GOOD", GOOD), ("WEAK", WARN), ("TOO FEW STEPS", WARN), ("TEMPERATURE-SENSITIVE", SERIOUS), ("2 PHASES POSSIBLE", SERIOUS), ("NOT POSSIBLE", BAD)):
+    chip(gs, _rs, v_, stl)
+chip(gs, f"{GT['AT_USE']}{G_T0}:{GT['AT_USE']}{G_T0 + NGT - 1}", "YES", GOOD)
+chip(gs, f"{GT['AT_DATA']}{G_T0}:{GT['AT_DATA']}{G_T0 + NGT - 1}", "EXAMPLE", ("E8EFFD", "1D4ED8"))
+XS = 34                                               # chart columns
+SER = [(f"{w}, usable", f'AND({{w}}=$A${G_BY + n},{{u}}="YES")') for n, w in enumerate(gas_wells)] + [("not usable", '{u}="no"')]
+hdr(gs, 4, XS, "Year", 12)
+for m, k in enumerate(("AT_II", "AT_PRES")):
+    for s_i, (h, cond) in enumerate(SER):
+        hdr(gs, 4, XS + 1 + m * len(SER) + s_i, h, 12)
+for i in range(NGT):
+    r, t = 5 + i, G_T0 + i
+    w_, u_ = f"${GT['AT_WELL']}${t}", f"${GT['AT_USE']}${t}"
+    d0 = f"IF(ISNUMBER(${GT['AT_DATE']}${t}),${GT['AT_DATE']}${t},IF(COUNT({gtl('AT_DATE')})>0,MAX({gtl('AT_DATE')}),Daily_Monitor!$A${R0}))"
+    put(gs, r, XS, "=" + decimal_year(d0), F_N, "0.00", border=NOB)
+    for m, k in enumerate(("AT_II", "AT_PRES")):
+        v_ = f"${GT[k]}${t}"
+        for s_i, (h, cond) in enumerate(SER):
+            put(gs, r, XS + 1 + m * len(SER) + s_i, f"=IF(AND({cond.format(w=w_, u=u_)},ISNUMBER({v_})),{v_},NA())", F_N, "0.0000" if m == 0 else "0", border=NOB)
+gs.conditional_formatting.add(f"{CL(XS)}5:{CL(XS + 2 * len(SER))}{4 + NGT}", FormulaRule(formula=[f"ISNA({CL(XS)}5)"], font=Font(name=FONT, color="E3E8EF")))
+for m, (t, yt) in enumerate((("II of each acid-gas SRIT", "II (MMscf/d per psi)"), ("Reservoir pressure of each acid-gas SRIT", "Reservoir pressure (psig)"))):
+    c_ = xy_chart(gs, t, 0.3 + 19 * m, G_BY + NG + 2, [(XS, XS + 1 + m * len(SER) + s_i, 5, 4 + NGT, "marker", (GCOL + ["B8C1CE"])[s_i], h) for s_i, (h, _c) in enumerate(SER)], "Year", yt, w=18.4, h=9.4, y0=0, fmx="0", fmy="0.00" if m == 0 else "#,##0")
+    c_.x_axis.majorUnit = 1
+gs.freeze_panes = "B4"
+finish(gs, 90)
+
 # ---------------------------------------------------------------- Operating_Limits
 OW = 26
 band(ol, "Operating limits  \u00b7  the highest rate and IWHP each well may use", OW)
@@ -2156,23 +2964,39 @@ for w in ALL_W:
                      f'IF({V["OL_STATUS"]}="LIMITS MISSING","Type the "&IF(ISNUMBER({V["OL_GLIM"]}),"",IF(ISNUMBER({V["OL_HLIM"]}),"fracture gradient","fracture gradient and the "))&IF(ISNUMBER({V["OL_HLIM"]}),"","maximum IWHP")&IF(AND(ISNUMBER({V["OL_GN"]}),NOT(ISNUMBER({V["OL_GLIM"]}))),": "&FIXED({V["OL_HLIM"]},0)&" psig is safe from "&FIXED(ROUNDUP({V["OL_GN"]},3),3)&" psi/ft up",""),'
                      f'IF({V["OL_DH"]}<1,"At its limit ("&{V["OL_BY"]}&")","IWHP can go to "&FIXED({V["OL_HA"]},0)&" (+"&FIXED({V["OL_DQ"]},0)&" bbl/d), then "&{V["OL_BY"]}&" limits")))))',
         })
-    else:                                              # acid gas: the native model does not apply, so the allowed point comes from PROSPER only
-        ok_ = f'{V["OL_STATE"]}="OK"'
+    else:                                              # acid gas: same logic, with the equation-of-state model of Acid_Gas_EOS
+        n_ = gas_wells.index(w)
+        J_, r0_ = ei("II", n_), RES[n_]
         F.update({
+            "OL_G": f"={ei('BHP', n_)}",
+            "OL_GR": f'=IF(ISNUMBER({V["OL_G"]}),({V["OL_G"]}+14.7)/{wref("TVD_PERF", wr)},"")',
+            "OL_QF": f'=IF(AND(ISNUMBER({J_}),ISNUMBER({V["OL_GLIM"]})),{J_}*MAX(0,{psi_of(n_, V["OL_GLIM"])}-{r0_}),"")',
+            "OL_QH": "=" + solved(R_HM[n_]),
             "OL_QLIM": f'=IF(ISNUMBER({V["OL_QMAX"]}),{V["OL_QMAX"]},"")',
-            "OL_QA": f'=IF({ok_},{V["OL_PQ"]},"")', "OL_HA": f'=IF({ok_},{V["OL_PH"]},"")', "OL_GA": f'=IF({ok_},{V["OL_PB"]},"")', "OL_BY": f'=IF({ok_},{V["OL_PBY"]},"")',
+            "OL_QA": f'=IF({num("OL_QF", "OL_QH")},MIN({V["OL_QF"]},{V["OL_QH"]},{V["OL_QLIM"]}),"")',
+            "OL_BY": f'=IF(ISNUMBER({V["OL_QA"]}),IF({V["OL_QA"]}={V["OL_QF"]},"fracture",IF({V["OL_QA"]}={V["OL_QH"]},"maximum IWHP","maximum rate")),"")',
+            "OL_GA": f'=IF(ISNUMBER({V["OL_QA"]}),{line_p(n_, V["OL_QA"])},"")',
+            "OL_HA": f'=IF(ISNUMBER({V["OL_QA"]}),IF({V["OL_BY"]}="maximum IWHP",{V["OL_HLIM"]},{solved(R_HA[n_], "H")}),"")',
+            "OL_GN": f'=IF(AND(ISNUMBER({V["OL_QH"]}),ISNUMBER({J_})),({line_p(n_, V["OL_QH"])}+$C$7+14.7)/{wref("TVD_PERF", wr)},"")',
+            "OL_NG": "n/a",
             "OL_LAST": f'=IF(N({V["OL_NH"]})>0,IFERROR(SUMPRODUCT(MAX({past(f"{whp_}>{V["OL_HLIM"]}")}*{DATES})),""),"")',
-            "OL_STATUS": f'=IF(OR({over("OL_H", "OL_HLIM")},{over("OL_Q", "OL_QLIM")},{over("OL_H", "OL_HA", "+1")}),"ABOVE LIMIT",IF(NOT({num("OL_GLIM", "OL_HLIM")}),"LIMITS MISSING",IF({ok_},"OK","RUN PROSPER")))',
-            "OL_DO": f'=IF({V["OL_STATUS"]}="ABOVE LIMIT",IF({over("OL_H", "OL_HLIM")},"IWHP is "&FIXED({V["OL_H"]}-{V["OL_HLIM"]},0)&" psi above the maximum",IF({over("OL_Q", "OL_QLIM")},"Rate is above the maximum rate","PROSPER: BHP is above the allowed BHP"))'
+            "OL_PD": f'=IF(AND({V["OL_STATE"]}="OK",ISNUMBER({V["OL_PQ"]}),N({V["OL_QA"]})>0),{V["OL_PQ"]}/{V["OL_QA"]}-1,"")',
+            "OL_STATUS": f'=IF(NOT(ISNUMBER({J_})),"NO MODEL",IF(AND(ISNUMBER({V["OL_GLIM"]}),N({V["OL_GLIM"]})<={PR}),"CHECK LIMITS",'
+                         f'IF(OR({over("OL_G", "OL_GLIM")},{over("OL_H", "OL_HLIM")},{over("OL_Q", "OL_QLIM")}),"ABOVE LIMIT",IF(NOT(ISNUMBER({V["OL_QA"]})),"LIMITS MISSING",IF({V["OL_QA"]}<=0,"CHECK LIMITS","OK")))))',
+            "OL_DO": f'=IF({V["OL_STATUS"]}="NO MODEL","No II: see the status of this well on Acid_Gas_EOS",'
+                     f'IF({V["OL_STATUS"]}="CHECK LIMITS","The well could not inject within these limits: check them and Wells!PRES",'
+                     f'IF({V["OL_STATUS"]}="ABOVE LIMIT",IF({over("OL_G", "OL_GLIM")},"BHP is "&FIXED({V["OL_G"]}-{V["OL_GLIM"]},0)&" psi above the allowed BHP",'
+                     f'IF({over("OL_H", "OL_HLIM")},"IWHP is "&FIXED({V["OL_H"]}-{V["OL_HLIM"]},0)&" psi above the maximum","Rate is above the maximum rate"))'
                      f'&IF(ISNUMBER({V["OL_HA"]}),": reduce IWHP to "&FIXED({V["OL_HA"]},0),""),'
-                     f'IF({V["OL_STATUS"]}="LIMITS MISSING","Type the "&IF(ISNUMBER({V["OL_GLIM"]}),"",IF(ISNUMBER({V["OL_HLIM"]}),"fracture gradient","fracture gradient and the "))&IF(ISNUMBER({V["OL_HLIM"]}),"","maximum IWHP"),'
-                     f'IF({V["OL_STATUS"]}="RUN PROSPER","Acid gas: use the button \'Limits in PROSPER\'","PROSPER: IWHP can go to "&FIXED({V["OL_HA"]},0)&" (+"&FIXED({V["OL_DQ"]},1)&" MMscf/d), then "&{V["OL_BY"]}&" limits")))',
+                     f'IF({V["OL_STATUS"]}="LIMITS MISSING",IF(AND(ISNUMBER({V["OL_GLIM"]}),ISNUMBER({V["OL_HLIM"]})),"No rate found at the maximum IWHP: see Acid_Gas_EOS","Type the "&IF(ISNUMBER({V["OL_GLIM"]}),"",IF(ISNUMBER({V["OL_HLIM"]}),"fracture gradient","fracture gradient and the "))'
+                     f'&IF(ISNUMBER({V["OL_HLIM"]}),"","maximum IWHP")&IF(AND(ISNUMBER({V["OL_GN"]}),NOT(ISNUMBER({V["OL_GLIM"]}))),": "&FIXED({V["OL_HLIM"]},0)&" psig is safe from "&FIXED(ROUNDUP({V["OL_GN"]},3),3)&" psi/ft up","")),'
+                     f'IF(N({V["OL_DH"]})<1,"At its limit ("&{V["OL_BY"]}&")","IWHP can go to "&FIXED({V["OL_HA"]},0)&" (+"&FIXED({V["OL_DQ"]},1)&" MMscf/d), then "&{V["OL_BY"]}&" limits")))))',
         })
     F["OL_DQ"] = f'=IF({num("OL_QA", "OL_Q")},{V["OL_QA"]}-{V["OL_Q"]},"")'
     F["OL_DH"] = f'=IF({num("OL_HA", "OL_H")},{V["OL_HA"]}-{V["OL_H"]},"")'
     for j, (k, h, w_, f_) in enumerate(OLC, 1):
         typed_in = k in ("OL_FG", "OL_HMAX", "OL_QMAX")
-        if gas and k in ("OL_Q", "OL_QA", "OL_PQ", "OL_DQ", "OL_QMAX", "OL_QLIM"):
+        if gas and k in ("OL_Q", "OL_QF", "OL_QH", "OL_QA", "OL_PQ", "OL_DQ", "OL_QMAX", "OL_QLIM"):
             f_ = "+0.0;-0.0;0.0" if k == "OL_DQ" else "0.0"
         c = put(ol, r, j, F.get(k), F_IN if typed_in else F_LINK if k in ("OL_WELL", "OL_Q", "OL_H", "OL_G") or k not in F else F_N if j > 34 else F_CALC, f_, FILL_IN if typed_in else None)
         if k in ("OL_STATUS", "OL_SRC", "OL_BY", "OL_PBY", "OL_STATE") or typed_in:
@@ -2188,13 +3012,15 @@ for j, (k, *_r) in enumerate(OLC[:OW], 1):
     if k in ("OL_Q", "OL_QA", "OL_DQ"):
         put(ol, rt, j, f'=IF(COUNT({CL(j)}{O0}:{CL(j)}{O1})={NW},SUM({CL(j)}{O0}:{CL(j)}{O1}),"")', F_B, OLC[j - 1][3])
     ol.cell(rt, j).fill, ol.cell(rt, j).border = FILL_CARD, Border(top=Side(style="thin", color=NAVY))
-note(ol, f"A{rt + 1}", "Allowed rates use today's II and reservoir pressure, so they hold only while the injectivity stays as calibrated. Acid-gas rates are in MMscf/d. "
+note(ol, f"A{rt + 1}", "Allowed rates use today's II and reservoir pressure, so they hold only while the injectivity stays as calibrated. CO2 wells: rates in MMscf/d, model on Acid_Gas_EOS. "
                        "The history includes outlier days: check those for a gauge error first.")
 note(ol, f"A{rt + 2}", "'SRIT yyyy' = a step-rate test saw a fracture open below your gradient: the highest BHP that still held in that test is used instead. EXAMPLE tests are ignored.")
-for v_, stl in (("OK", GOOD), ("ABOVE LIMIT", BAD), ("CHECK LIMITS", BAD), ("NO MODEL", BAD), ("LIMITS MISSING", WARN), ("RUN PROSPER", WARN)):
+for v_, stl in (("OK", GOOD), ("ABOVE LIMIT", BAD), ("CHECK LIMITS", BAD), ("NO MODEL", BAD), ("LIMITS MISSING", WARN)):
     chip(ol, f"B{O0}:B{O2}", v_, stl)
 for v_, stl in STATE_CHIPS:
     chip(ol, f"{OC['OL_STATE']}{O0}:{OC['OL_STATE']}{O2}", v_, stl)
+for w in gas_wells:
+    ol[f"{OC['OL_NG']}{OROW[w]}"].alignment = Alignment(horizontal="right", vertical="center")
 for k in ("OL_NH", "OL_NG"):
     chip_if(ol, f"{OC[k]}{O0}:{OC[k]}{O2}", f"N({OC[k]}{O0})>0", SERIOUS)
 
@@ -2650,7 +3476,7 @@ for n, w in enumerate(water_wells):
         "FM_I1": f'=IF(AND({has},ISNUMBER({V["FM_I0"]})),IF({dp1}>0,{q}/{dp1},""),"")',
         "FM_DI": f'=IF(ISNUMBER({V["FM_I1"]}),{V["FM_I1"]}/{V["FM_I0"]}-1,"")',
         "FM_STATUS": f'=IF({V["FM_N"]}=0,"NO GAUGE DATA",IF(NOT({has}),"TOO FEW POINTS",IF({V["FM_PM"]}>$C$5,"WEAK",IF(ABS({V["FM_F"]}-1)<={V["FM_PM"]},"AGREES",IF(ISNUMBER({V["FM_E1"]}),"CHANGE","CHECK DATA")))))',
-        "FM_DO": f'=IF({V["FM_STATUS"]}="NO GAUGE DATA","Type gauge pressures on SRIT_Data: at least three rates on one date",IF({V["FM_STATUS"]}="TOO FEW POINTS","Needs at least three different rates on one date",'
+        "FM_DO": f'=IF({V["FM_STATUS"]}="NO GAUGE DATA","Needs downhole gauge pressures (SRIT_Data): surface-only SRITs cannot separate friction from II",IF({V["FM_STATUS"]}="TOO FEW POINTS","Needs at least three different rates on one date",'
                  f'IF({V["FM_STATUS"]}="WEAK","Not precise enough: add a test, if possible with a higher rate",IF({V["FM_STATUS"]}="AGREES","The calculated friction agrees with the gauges: nothing to change",'
                  f'IF({V["FM_STATUS"]}="CHECK DATA","Less friction than in a smooth pipe: check tubing ID, rate meter and gauges",'
                  f'"Set Wells!TBG_ROUGH to "&FIXED({V["FM_E1"]},5)&IF({wref("FRIC_MULT", wr)}<>1," and FRIC_MULT to 1","")&", then recalibrate"&IF({V["FM_F"]}>1,". If it is scale: ID "&FIXED({V["FM_D1"]},2)&" in","")))))'
@@ -2668,6 +3494,7 @@ for n, w in enumerate(water_wells):
     fm.row_dimensions[r].height = 18
 note(fm, f"A{F1 + 1}", "Roughness is used because the same input feeds both models: Wells!TBG_ROUGH is pushed to PROSPER. Scale narrows the tubing instead, and then grows from test to test: see the chart on the right. A caliper run decides.")
 note(fm, f"A{F1 + 2}", "Each test has its own gauge offset, so a gauge zero that differs between tests does not disturb the friction. EXAMPLE rows are ignored.")
+note(fm, f"A{F1 + 3}", "Surface readings only? Read the IWHP within seconds after a quick shut-in: last injecting IWHP minus that reading = friction in tubing and perforations at that rate. Compare it with column L of SRIT_Data.")
 for v_, stl in (("CHANGE", WARN), ("AGREES", GOOD), ("WEAK", SERIOUS), ("CHECK DATA", BAD), ("NO GAUGE DATA", NEUTRAL), ("TOO FEW POINTS", NEUTRAL)):
     chip(fm, f"B{F0}:B{F1}", v_, stl)
 for v_, stl in STATE_CHIPS:
@@ -3217,9 +4044,11 @@ for f_, st_ in (('F4="OK"', (None, "146C2E")), ('LEFT(F4,5)="WARN:"', WARN), ('F
                                                            font=Font(name=FONT, color=st_[1], bold=st_[0] is not None)))
 finish(lg)
 # analysis sheets directly after Calibration: summary, comparison, what-if, sensitivity, plot
-for nm in ("Well_Summary", "Comparison", "What_If", "SRIT_Analysis", "SRIT_Trend", "Operating_Limits", "Stimulation", "Early_Warning", "Friction_Match", "Date_Check"):
+for nm in ("Well_Summary", "Comparison", "What_If", "SRIT_Analysis", "SRIT_Trend", "Operating_Limits", "Stimulation", "Acid_Gas_EOS", "AG_SRIT", "Early_Warning", "Friction_Match", "Date_Check"):
     wb.move_sheet(nm, wb.sheetnames.index("Sensitivity") - wb.sheetnames.index(nm))
 wb.move_sheet("SRIT_Data", wb.sheetnames.index("Wells") + 1 - wb.sheetnames.index("SRIT_Data"))
+wb.move_sheet("AG_SRIT_Data", wb.sheetnames.index("SRIT_Data") + 1 - wb.sheetnames.index("AG_SRIT_Data"))
+wb.move_sheet("AG_Calc", len(wb.sheetnames) - 1 - wb.sheetnames.index("AG_Calc"))
 wb.calculation.fullCalcOnLoad = True
 wb.save(OUT)
 print("saved", OUT, "wells", len(wells), "days", NDAY, "blocks", BLOCK)

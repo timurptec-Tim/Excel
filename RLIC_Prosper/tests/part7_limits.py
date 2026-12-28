@@ -37,7 +37,8 @@ setc("Operating_Limits", "C5", 0.62); setc("Operating_Limits", "C6", 1500)
 lset("XX-2", "OL_HMAX", 620); lset("XX-11", "OL_QMAX", 8000); lset("XX-3", "OL_FG", 0.70); lset("XX-3", "OL_HMAX", 1500); doc.calculateAll()
 t = lim()
 check("limits: a well uses its own limit, else the setting", t["XX-1"]["OL_HLIM"] == 1500 and t["XX-2"]["OL_HLIM"] == 620 and near(t["XX-1"]["OL_GLIM"], .62 * 4000 - 14.7 - 100) and near(t["XX-3"]["OL_GLIM"], .70 * 6500 - 14.7 - 100))
-check("limits: acid gas waits for PROSPER", t["XX-3"]["OL_STATUS"] == "RUN PROSPER" and t["XX-3"]["OL_QA"] == "", t["XX-3"]["OL_DO"])
+native3 = {k: t["XX-3"][k] for k in ("OL_STATUS", "OL_QA", "OL_HA", "OL_BY")}
+check("limits: CO2 well has its own native limit (equation of state), like the water wells", native3["OL_STATUS"] == "OK" and native3["OL_BY"] == "maximum IWHP" and native3["OL_HA"] == 1500 and 30 < native3["OL_QA"] < 40 and "MMscf/d" in t["XX-3"]["OL_DO"], (native3, t["XX-3"]["OL_DO"]))
 run("CalibratePI"); pis = {w: res()[w]["CAL_PI"] for w in ("XX-1", "XX-2", "XX-11")}
 n0 = len(logrows()); run("RunLimits"); lg = logrows()[n0:]
 t, s = lim(), stim()
@@ -52,7 +53,7 @@ for w, by in (("XX-1", "fracture"), ("XX-2", "maximum IWHP"), ("XX-11", "maximum
 check("limits: few PROSPER calculations", all(int(str(x["OL_RUN"]).split()[0]) <= 12 for x in (t["XX-1"], t["XX-2"], t["XX-11"], t["XX-3"])), [t[w]["OL_RUN"] for w in ("XX-1", "XX-2", "XX-11", "XX-3")])
 h, q = solve(10, 2000, 4100, 1500, t["XX-3"]["OL_GLIM"], 9e9, 300)
 g = t["XX-3"]
-check("limits: acid gas gets its allowed point from PROSPER", g["OL_STATE"] == "OK" and near(g["OL_QA"], g["OL_PQ"]) and near(g["OL_HA"], h, 2e-3) and near(g["OL_PQ"], q, 2e-3) and g["OL_STATUS"] in ("OK", "ABOVE LIMIT"), (h, q, g))
+check("limits: CO2 well, PROSPER's allowed point stands beside the native one", g["OL_STATE"] == "OK" and near(g["OL_PH"], h, 2e-3) and near(g["OL_PQ"], q, 2e-3) and near(g["OL_PD"], g["OL_PQ"] / g["OL_QA"] - 1) and all(g[k] == v for k, v in native3.items()), (h, q, g))
 check("limits: wells without RUN = Y are left alone", t["XX-12"]["OL_STATE"] == "NOT RUN")
 check("limits: never saves, no log errors", not any("SAVEFILE" in str(x[3]) for x in lg) and backups() == [] and nok(lg) == [], nok(lg)[:3])
 # changes make it STALE
@@ -73,7 +74,7 @@ check("stimulation: measured candidates first, then skin only, each by gain, add
 rb_ = map_row("RESULT", "BHP"); g1 = cell("Prosper_Map", f"G{rb_}"); setc("Prosper_Map", f"G{rb_}", "PROSPER.OUT.NOBHP"); run("RunLimits")
 t, s = lim(), stim()
 check("limits: BHP not readable -> FAILED, no numbers left", all(t[w]["OL_STATE"] == "FAILED" and t[w]["OL_PQ"] == "" for w in ("XX-1", "XX-2", "XX-3")) and s["XX-1"]["SM_STATE"] == "FAILED" and s["XX-1"]["SM_PQ"] == "", (t["XX-1"]["OL_RUN"], s["XX-1"]["SM_RUN"]))
-check("limits: a failed acid-gas run gives no allowed rate", t["XX-3"]["OL_STATUS"] == "RUN PROSPER" and t["XX-3"]["OL_QA"] == "")
+check("limits: a failed PROSPER run on a CO2 well leaves only the native result", t["XX-3"]["OL_PD"] == "" and all(t["XX-3"][k] == v for k, v in native3.items()), t["XX-3"])
 setc("Prosper_Map", f"G{rb_}", g1)
 lset("XX-1", "OL_FG", 0.42); doc.calculateAll(); run("RunLimits")
 check("limits: allowed BHP below reservoir pressure -> CHECK LIMITS and a clear stop", lim()["XX-1"]["OL_STATUS"] == "CHECK LIMITS" and lim()["XX-1"]["OL_STATE"] == "FAILED" and "even without wellhead pressure" in lim()["XX-1"]["OL_RUN"], (lim()["XX-1"]["OL_STATUS"], lim()["XX-1"]["OL_RUN"]))
