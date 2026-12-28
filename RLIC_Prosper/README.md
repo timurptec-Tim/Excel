@@ -1,6 +1,6 @@
-# RLIC injector well model: Excel ↔ PROSPER (OpenServer), V8
+# RLIC injector well model: Excel ↔ PROSPER (OpenServer), V9
 
-V3 is the corrected standalone baseline, built before any HTML integration. V2 fixed the first audit (BUG-01 to BUG-20). V3 fixes the second audit (V2-01 to V2-09), which includes the RLIC choke-based day rules. See [What changed in V3](#what-changed-in-v3) and [What changed in V2](#what-changed-in-v2).
+V9 is a full recheck of calculations, workflows and display: see [What changed in V9](#what-changed-in-v9). V3 is the corrected standalone baseline, built before any HTML integration. V2 fixed the first audit (BUG-01 to BUG-20). V3 fixes the second audit (V2-01 to V2-09), which includes the RLIC choke-based day rules. See [What changed in V3](#what-changed-in-v3) and [What changed in V2](#what-changed-in-v2).
 
 | File | What it is |
 |---|---|
@@ -9,7 +9,8 @@ V3 is the corrected standalone baseline, built before any HTML integration. V2 f
 | `tools/build_workbook.py` | Regenerates the workbook from a status file: `python tools/build_workbook.py data/RLIC_status_3y.xlsx RLIC_Prosper_Well_Model.xlsx` |
 | `tools/add_cached_values.py` | Run after the build: `python tools/add_cached_values.py RLIC_Prosper_Well_Model.xlsx`. LibreOffice (headless) calculates a copy of the workbook, and the results are stored in the formula cells. Protected View and file previews then show numbers, and Excel still recalculates on open. |
 | `data/RLIC_status_3y.xlsx` | Source status data. It is DUMMY synthetic data for 15 wells (13 water injectors and 2 acid-gas injectors), covering 15-Oct-2023 to 14-Oct-2026. |
-| `tests/` | `python3 tests/run_all.py RLIC_Prosper_Well_Model.xlsx vba/RLIC_Prosper_Link.bas /tmp/rlic_test` runs the real VBA in LibreOffice (VBA compatibility mode) against a mock OpenServer object, in independent parts at the same time. `python3 tests/check_tables.py RLIC_Prosper_Well_Model.xlsx` recalculates Well_Summary, Comparison, What_If and the measured and native side of Date_Check in plain Python and compares every number. `python3 tests/check_srit.py RLIC_Prosper_Well_Model.xlsx /tmp/srit10.xlsx` does the same for the SRIT sheets on a generated ten-year campaign, and `python3 tests/check_limits.py RLIC_Prosper_Well_Model.xlsx /tmp/limits.xlsx` for Operating_Limits and Stimulation with every kind of limit in play. `python3 tests/check_watch.py RLIC_Prosper_Well_Model.xlsx /tmp/watch.xlsx` puts known losses and known tubing friction into a copy and checks Early_Warning and Friction_Match. `python3 tests/check_acidgas.py RLIC_Prosper_Well_Model.xlsx /tmp/ag.xlsx 1` (also 2 and 3) compares the CO2-well sheets with a separate, finer model in plain Python. `python3 tests/check_vba.py vba/RLIC_Prosper_Link.bas` checks the module for undeclared variables. |
+| `RLIC_Well_Model_Presentation.pptx` | Twelve slides on the tool, the V9 recheck and what is still needed, in the design of the dashboard's quarterly review pack. Charts are native PowerPoint charts. |
+| `tests/` | `python3 tests/run_all.py RLIC_Prosper_Well_Model.xlsx vba/RLIC_Prosper_Link.bas /tmp/rlic_test` runs the real VBA in LibreOffice (VBA compatibility mode) against a mock OpenServer object, in independent parts at the same time. `python3 tests/check_tables.py RLIC_Prosper_Well_Model.xlsx` recalculates Well_Summary, Comparison, What_If and the measured and native side of Date_Check in plain Python and compares every number. `python3 tests/check_srit.py RLIC_Prosper_Well_Model.xlsx /tmp/srit10.xlsx` does the same for the SRIT sheets on a generated ten-year campaign, and `python3 tests/check_limits.py RLIC_Prosper_Well_Model.xlsx /tmp/limits.xlsx` for Operating_Limits and Stimulation with every kind of limit in play. `python3 tests/check_watch.py RLIC_Prosper_Well_Model.xlsx /tmp/watch.xlsx` puts known losses and known tubing friction into a copy and checks Early_Warning and Friction_Match. `python3 tests/check_field_data.py RLIC_Prosper_Well_Model.xlsx /tmp/field.xlsx` puts field-like histories into a copy (long shut-in, choke-back, new well, on/off injection, glitches, text) and checks the daily QC. `python3 tests/check_acidgas.py RLIC_Prosper_Well_Model.xlsx /tmp/ag.xlsx 1` (also 2 and 3) compares the CO2-well sheets with a separate, finer model in plain Python. `python3 tests/check_vba.py vba/RLIC_Prosper_Link.bas` checks the module for undeclared variables. |
 
 ## Set-up (Windows, Excel desktop, PROSPER with an OpenServer licence)
 1. Open the workbook and save it as `.xlsm`.
@@ -135,7 +136,7 @@ Finds a well that is losing injectivity before its rate shows it: when IWHP is r
 
 - Each point is the median II of 30 days. The latest point is compared with the 12 points that ended three points earlier.
 - **WATCH** = the latest point is lower by more than 5 % (assumed) or by more than the well's own scatter allows (99 %), whichever is larger. **ALARM** = the point before was too. **DECLINING** = a clear trend of at least 5 % a year over the last 15 points. **II UP** = the same limit on the other side: a job, an open fracture or a meter fault.
-- It uses every day with a VALID pressure, not only `QC = OK`. The daily QC drops days whose rate is more than 25 % from the median, so a well that lost 40 % kept 2 OK days out of 59 in the test: a warning built on OK days would have gone silent.
+- It uses every day with a VALID pressure, not only `QC = OK`, so a day the QC calls an outlier still counts here.
 - `Months until the limit` = at this trend, with today's rate held, against the limits typed on Operating_Limits. It is empty after a sudden loss.
 - A rising reservoir pressure looks like a loss. Type its yearly change in column C, or enter at least four real step-rate tests: a clear trend is then used by itself.
 - C5 can be set to an older date to see what the sheet would have said then.
@@ -193,7 +194,7 @@ At its own test point, a calibrated PROSPER model matches by design. This sheet 
 - **Failed or not-accepted calibration**: the PI that was in PROSPER memory just before calibration (after any push) is set back and **read back**. The status says whether that worked, and which PI the untouched .Out file still holds (PI_FILE). The file is never saved on this path. If the current PI can't be read, calibration does not start.
 
 ## Data flow
-- **Daily_Monitor:** gets Rate, IWHP and Choke (%) per day and applies the RLIC day rules. Thresholds are on Control: C27 = 5 % choke and C28 = 250 psig.
+- **Daily_Monitor:** gets Rate, IWHP and Choke (%) per day and applies the RLIC day rules. Thresholds are on Control: C27 = 5 % choke and C28 = 250 psig. C29 = 30 days is the window of the outlier check.
 
   | Rate | Choke | IWHP | Day status | Pressure |
   |---|---|---|---|---|
@@ -208,12 +209,17 @@ At its own test point, a calibrated PROSPER model matches by design. This sheet 
   **QC** is the final flag:
   - on a day that isn't ACTIVE, the day status;
   - PRESSURE REJECTED or PRESSURE MISSING;
-  - RATE OUTLIER, when |rate/median − 1| exceeds the tolerance (skipped when the median is 0);
-  - WHP OUTLIER;
+  - RATE OUTLIER, when |rate/median − 1| exceeds Control!C16 (25 %);
+  - WHP OUTLIER, when |IWHP − median| exceeds Control!C17 (60 psi);
   - otherwise OK.
+
+  The median is taken over the **VALID days within 30 days before and after** (Control!C29). Shut-in days don't count, and a lasting change of rate is accepted as the new normal. The price: a slow decline or a drifting gauge is not flagged here. Early_Warning watches for that. A day with no other valid day within 30 days can't be judged and is accepted.
 
   Calibration eligibility = QC OK. PROSPER simulation eligibility = ACTIVE and Pressure VALID. The acid-gas wells use the same rules *(assumption)*.
 - **Calibration:** averages the OK days in each well's window into a test point (q, IWHP). The native model then gives Pwf and a calibrated II.
+  - Water density = McCain at 60 °F × temperature factor × pressure factor. Temperature = Wells!WHT, pressure = IWHP plus half the head. For a 4,000 ft well with 3.5 % sea water, BHP is within 2.2 psi of a step-by-step reference calculation from 60 to 130 °F (V8: −5 to +15 psi).
+  - One density and one viscosity are used for the whole tubing. Heating on the way down is ignored.
+  - Wells!MU_W is used for tubing friction and for the theoretical II. Enter the value at the injection temperature. If 0.55 cP is typed and the real tubing value is 0.78 cP, friction comes out about 3 psi too low and II up to 1 % too low.
 - **PROSPER:** the macro pushes the PUSH tags and sets the RUN tags (test IWHP and temperature). It then runs the System calc and reads the RESULT tags (rate and BHP).
 - **Calibrate PI:** a secant search on the PI tag until the PROSPER rate matches the test rate within the Control tolerance. Each step is limited to between ×0.1 and ×10, and the best point is kept.
 - **Prosper_Results** also records:
@@ -233,6 +239,21 @@ At its own test point, a calibrated PROSPER model matches by design. This sheet 
 - **Extend date range to today:** adds empty days up to today.
 - **Log:** every OpenServer call and its status, marked OK, WARN or error. The sheet trims itself to the newest 20,000 entries once it passes 50,000.
 - **Plot:** shows actual rate against the model rate at the measured IWHP, the injectivity ratio and a Hall plot. Use it to spot loss of injectivity.
+
+## What changed in V9
+A recheck of V8. The macros did not change: `vba/RLIC_Prosper_Link.bas` is still the V7 file, so it need not be imported again into a workbook that already has it.
+
+| Item | Change |
+|---|---|
+| Daily_Monitor QC | **Fixed:** each day was compared with the median of the whole history, shut-in days included. A well shut in for more than half of the history, on on/off injection, or choked back by more than 25 % lost all its recent days as outliers and could not be calibrated. Now compared with the VALID days within ±30 days (new setting Control!C29). The synthetic status data had hidden this. |
+| Calibration, water density | **Fixed:** the density ignored temperature. BHP came out 15 psi too high at 130 °F injection temperature (II 5 % too low), 5 psi too low at 60 °F, and about 2 psi off at 95 °F. Now corrected for injection temperature and tubing pressure. |
+| SRIT_Data | The head of each step uses the temperature typed for that step (new working column SD_PH). |
+| Calibration, medians | Now over valid days only. For information, and for the friction coefficient of Early_Warning. |
+| Well_Summary | "Injected on OK days" is now "Injected in total (all days)": the old figure left out every day the QC rejected. |
+| Calibration note | Named the wrong column (CAL_SIG). It is CAL_CHECK. |
+| Display | Header rows high enough for their text, numbers that showed #### on AG_Calc, cut notes, indents Excel ignored, thousands separators for IWHP, rows centred. The SRIT_Trend charts share one time axis; wells without tests showed years up to 3970. |
+
+Rechecked and left as it was: friction and pressure equations, II and skin, step-rate line fits, operating limits, stimulation ranking, friction match, equation of state, and all macros.
 
 ## What changed in V8
 The macros did not change: `vba/RLIC_Prosper_Link.bas` is the V7 file.

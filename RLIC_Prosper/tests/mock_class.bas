@@ -50,6 +50,8 @@ Private Sub Defaults()
     SetKV "PROSPER.ANL.SYS.Pres", "500"
     SetKV "PROSPER.SIN.EQP.Down.Data[1].TIR", "0.0006"
     SetKV "PROSPER.OUT.SYS.Results[0].Sol.Text", "No Solution"
+    SetKV "PROSPER.OUT.SYS.Results[0].Sol.NoValue", "3.4E+35"
+    SetKV "PROSPER.TEST.Empty", ""
 End Sub
 Public Function SetValue(ByVal tag As Variant, ByVal v As Variant) As Long
     If InStr(1, CStr(tag), "BADTAG") > 0 Then
@@ -95,6 +97,7 @@ Public Function DoCommand(ByVal cmd As Variant) As Long
         Close #fh
         DoCommand = 0
     ElseIf c = "PROSPER.ANL.SYS.CALC" Then
+        If FailCalcFor = "ESC" Then Err.Raise 18          ' as when Esc is pressed (Application.EnableCancelKey = xlErrorHandler)
         If Len(FailCalcFor) > 0 And InStr(1, curFile, FailCalcFor) > 0 Then
             DoCommand = 9
             lastErr = 9
@@ -125,7 +128,7 @@ Private Sub DoCalc()
     pin = Val(GetKV("PROSPER.SIN.IPR.Single.Pindex"))
     pres = Val(GetKV("PROSPER.SIN.IPR.Single.Pres"))
     whp = Val(GetKV("PROSPER.ANL.SYS.Pres"))
-    ph = 63.9227 / 144 * Val(GetKV("PROSPER.SIN.EQP.Devn.Data[1].Tvd"))
+    ph = 63.8252 / 144 * Val(GetKV("PROSPER.SIN.EQP.Devn.Data[1].Tvd"))
     k = 0.0000009
     ' friction follows the roughness (Swamee-Jain at Re = 300,000); 0.0000009 at 0.0006 in
     Dim e As Double

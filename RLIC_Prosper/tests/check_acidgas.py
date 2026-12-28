@@ -34,6 +34,8 @@ pr = wb["Prosper_Results"]
 for w, (q, b) in PROS.items():
     row = next(r[0].row for r in pr.iter_rows(min_row=5, max_row=30) if r[0].value in (w, None) or str(r[0].value).startswith("=")); row = [r[0].row for r in val["Prosper_Results"].iter_rows(min_row=1, max_row=30) if r[0].value == w] or [row]
     pr.cell(row[0], 1).value, pr.cell(row[0], 5).value, pr.cell(row[0], 6).value = w, q, b
+    pr.cell(row[0], 18).value = f'=INDEX(Calibration!$AE$6:$AE$20,MATCH("{w}",Calibration!$A$6:$A$20,0))'        # RES_SIG: the results belong to today's inputs
+assert [c.value for c in val["Calibration"][5]][30] == "CAL_SIG_NOW" and val["Prosper_Results"]["R4"].value == "RES_SIG"
 IW = [1125, 1175, 1210, 1260, 1310, 1420, 1530, 1600]
 eos = wb["Acid_Gas_EOS"]
 lab = {str(r[0].value): r[0].row for r in val["Acid_Gas_EOS"].iter_rows(max_col=1) if r[0].value not in (None, "")}

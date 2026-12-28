@@ -4,6 +4,7 @@ exec(open(os.path.join(HERE_T, "tests_common.py")).read())
 
 # ============================================================ BUG-10 / 11 / 12 import
 import openpyxl
+setc("Control", "C31", "UPDATE")               # the example data stay, only the days in the files change (part 10 tests REPLACE ALL)
 wb = openpyxl.Workbook(); ws = wb.active; ws.title = "WWI"
 ws.append(["v2 import test"]); ws.append(["Well", "Date", "Rate", "IWHP", "Choke"])
 D = dt.datetime
@@ -12,6 +13,7 @@ data = [(D(2026, 5, 7), None, None), (D(2026, 5, 7), 5892, 476.6),          # BU
         (D(2026, 5, 9), 6000, 480), (D(2026, 5, 9), 6100, 481),              # conflict: later kept + warned
         (D(2026, 5, 10), 6000, 480), (D(2026, 5, 10), None, None),           # value beats a later blank
         (D(2026, 5, 11), "n/a", 470),                                        # unreadable text -> blank
+        (D(2026, 5, 12), -5, 471),                                           # negative rate -> blank
         (D(2023, 1, 1), 1, 1),                                               # before first date
         (D(2027, 6, 1), 1, 1)]                                               # future
 day = D(2026, 10, 15)
@@ -37,6 +39,7 @@ check("V2-09 choke imported", rows("Daily_Monitor", f"D{dmrow(dt.date(2026, 5, 7
 check("BUG-10 conflicting duplicate: later row kept + warned", (v(dt.date(2026, 5, 9), 0), v(dt.date(2026, 5, 9), 1)) == (6100, 481) and any("later row kept" in x for x in lg))
 check("BUG-10 value beats a later blank", (v(dt.date(2026, 5, 10), 0), v(dt.date(2026, 5, 10), 1)) == (6000, 480))
 check("BUG-11 unreadable text -> blank + warned", v(dt.date(2026, 5, 11), 0) == "" and v(dt.date(2026, 5, 11), 1) == 470 and any("unreadable text" in x for x in lg))
+check("V9 a negative rate is no measurement: blank + counted in the warning", v(dt.date(2026, 5, 12), 0) == "" and v(dt.date(2026, 5, 12), 1) == 471 and any("impossible negative value" in str(x[5]) and x[4] == 2 for x in logrows()[n_log:]))
 check("import: before-first-date and future rows warned", any("before the first" in x for x in lg) and any("after today" in x for x in lg), lg)
 last = 5 + (dt.date(2026, 12, 20) - D0).days
 A = rows("Daily_Monitor", f"A{last - 1}:L{last + 1}")         # B rate, D choke, G QC, I model, K cum
@@ -52,6 +55,13 @@ check("Operating_Limits: violation days cover the imported dates", f"${last}" in
 setc("Operating_Limits", "C6", b6_ or ""); doc.calculateAll()
 ew_ = rows("Early_Warning", "A14:AC15"); ew_ = dict(zip(ew_[0], ew_[1])); pr_ = dmcol("XX-1", "Pressure"); dd_ = rows("Daily_Monitor", f"A5:A{last}"); vv_ = rows("Daily_Monitor", f"{pr_}5:{pr_}{last}"); e5_ = cell("Early_Warning", "C5")
 check("Early_Warning: the latest point covers the imported days", e5_ == max(r[16] for r in rows("Well_Summary", "A5:Q17") if isinstance(r[16], float)) and e5_ > dm0[-1][0] and ew_["EW_DAYS"] == sum(e5_ - 30 < d[0] <= e5_ and x[0] == "VALID" for d, x in zip(dd_, vv_)), (e5_, dm0[-1][0], ew_["EW_DAYS"]))
+qc_ = lambda r_: S("Daily_Monitor").getCellRangeByName(f"G{r_}").ArrayFormula
+norm_ = lambda s_, r_: s_.replace(f"{r_}", "#").replace(" ", "")
+check("V9 QC: the new days hold the same array formula as the old ones", qc_(500).startswith("{=") and norm_(qc_(last), last) == norm_(qc_(500), 500) and norm_(qc_(1100), 1100) == norm_(qc_(500), 500), (qc_(500), qc_(last)))
+check("V9 QC: every day has its own array formula", S("Daily_Monitor").getCellRangeByName(f"G{last}").IsArray if hasattr(S("Daily_Monitor").getCellRangeByName(f"G{last}"), "IsArray") else True)
+b_ = rows("Daily_Monitor", f"B{last - 3}:B{last - 3}")[0][0]; setc("Daily_Monitor", f"B{last - 3}", 12000); doc.calculateAll(); doc.calculateAll()
+check("V9 QC: a wrong rate among the new days is caught, its neighbours stay OK", [x[0] for x in rows("Daily_Monitor", f"G{last - 4}:G{last - 2}")] == ["OK", "RATE OUTLIER", "OK"], rows("Daily_Monitor", f"G{last - 4}:G{last - 2}"))
+setc("Daily_Monitor", f"B{last - 3}", b_); doc.calculateAll(); doc.calculateAll()
 P = rows("Plot", f"A{last}:H{last}")[0]
 check("BUG-12 Plot extended (date, actual rate)", P[0] == A[1][0] and P[1] == 7000, P)
 check("BUG-12 no formula errors in extended Daily_Monitor", errors_in("Daily_Monitor", f"A5:FZ{last}") == "", errors_in("Daily_Monitor", f"A5:FZ{last}")[:200])
@@ -85,12 +95,12 @@ oct5, oct14 = dmrow(dt.date(2026, 10, 5)), dmrow(dt.date(2026, 10, 14))
 dm = rows("Daily_Monitor", "A5:N1100")
 check("import partial: history before 05-Oct-2026 unchanged (except the May test rows)",
       all(dm[i][1] == dm0[i][1] and dm[i][2] == dm0[i][2] and dm[i][12] == dm0[i][12] and dm[i][13] == dm0[i][13]
-          for i in range(oct5 - 5) if not (dmrow(dt.date(2026, 5, 7)) - 5 <= i <= dmrow(dt.date(2026, 5, 11)) - 5)))
+          for i in range(oct5 - 5) if not (dmrow(dt.date(2026, 5, 7)) - 5 <= i <= dmrow(dt.date(2026, 5, 12)) - 5)))
 check("import partial: XX-1 05..14-Oct = 1234 / 555.5", all(dm[i - 5][1] == 1234 and dm[i - 5][2] == 555.5 for i in range(oct5, oct14 + 1)), dm[-1][:4])
-check("import partial: XX-2 numeric dates + blank-name row imported", all(dm[i - 5][12] == 4321 for i in range(oct5, oct14 + 1)))
-check("import partial: blank IWHP clears cell", dm[oct5 + 5 - 5][13] == "", dm[oct5][12:14])
+check("import partial: XX-2 numeric dates imported, the row with an empty Well cell is not", dm[oct5 - 5][12] == dm0[oct5 - 5][12] and all(dm[i - 5][12] == 4321 for i in range(oct5 + 1, oct14 + 1)) and any("empty Well cell" in str(x[5]) and x[4] == 1 for x in logrows()[n_log:]), [dm[i - 5][12] for i in (oct5, oct5 + 1, oct14)])
+check("import partial: blank IWHP clears cell", dm[oct5 + 5 - 5][13] == "", [x[12:14] for x in dm[oct5 - 5:oct14 - 4]])
 check("import partial: blank choke in the file -> day re-classified CHECK CHOKE (IWHP 555.5 > 250)", dm[oct14 - 5][3] == "" and dm[oct14 - 5][6] == "CHECK CHOKE", dm[oct14 - 5][:7])
-check("import partial: QC cell still a formula", formula("Daily_Monitor", "G1100").startswith("="))
+check("import partial: QC cell still a formula", formula("Daily_Monitor", "G1100").startswith(("=", "{=")))
 lg = logrows()[n_log:]
 check("import partial: unknown well + future date warned", any("ZZ-9" in str(x[5]) for x in lg) and any("after today" in str(x[5]) for x in lg))
 call("TestSupport", "TS_Set", False, "", os.path.join(HERE_T, "..", "data", "RLIC_status_3y.xlsx"))
@@ -115,7 +125,7 @@ z0 = S("Daily_Monitor").getCellRangeByName("AI5:AI1100").getDataArray()
 S("Daily_Monitor").getCellRangeByName("AI5:AI1100").setDataArray(tuple((5000.0,) if i < 6 else (0.0,) for i in range(len(z0))))
 doc.calculateAll(); doc.calculateAll()   # LibreOffice needs a second pass here: the first still uses the old OK-day count
 check("new tables: no formula errors in the BUG-14 case", all(errors_in(sh, "A1:X160") == "" for sh in NEW_SHEETS), [errors_in(sh, "A1:X160")[:80] for sh in NEW_SHEETS])
-check("BUG-14 median rate 0: QC of positive days has no #DIV/0!", errors_in("Daily_Monitor", "AI5:AS1100") == "" and rows("Calibration", "C9:C9")[0][0] == 0 and rows("Daily_Monitor", "AN5:AN5")[0][0] in ("OK", "WHP OUTLIER"), (errors_in("Daily_Monitor", "AI5:AS1100")[:100], rows("Daily_Monitor", "AN5:AN5")))
+check("BUG-14 well shut in most of the time (median of all days 0): median of the valid days used, QC of positive days has no #DIV/0!", errors_in("Daily_Monitor", "AI5:AS1100") == "" and rows("Calibration", "C9:C9")[0][0] == 5000 and rows("Daily_Monitor", "AN5:AN5")[0][0] in ("OK", "WHP OUTLIER"), (errors_in("Daily_Monitor", "AI5:AS1100")[:100], rows("Daily_Monitor", "AN5:AN5")))
 S("Daily_Monitor").getCellRangeByName("AI5:AI1100").setDataArray(z0)
 doc.calculateAll()
 j2 = cell("Sensitivity", "I36") - cell("Sensitivity", "B7") + cell("Sensitivity", "H36")
@@ -144,8 +154,8 @@ doc.calculateAll()
 got = rows("Daily_Monitor", "E5:G13")
 check("V2-09 RLIC day rules: status / pressure / QC for every rule row", [tuple(g) for g in got] == [e for _, e in rule_cases], [(tuple(g), e) for g, (_, e) in zip(got, rule_cases) if tuple(g) != e])
 rng.setDataArray(b0); doc.calculateAll()
-# SRIT_Analysis and Operating_Limits: the tables end at AK / AQ, those of Early_Warning and Friction_Match at AC31 / AI28; the chart points to the right of them are #N/A on purpose (no point)
-AREA = {"SRIT_Analysis": "A1:AK1300", "Operating_Limits": "A1:AQ1300", "Early_Warning": "A1:AC31", "Friction_Match": "A1:AI28", "Acid_Gas_EOS": "A1:AB140", "AG_SRIT": "A1:AB100", "AG_Calc": "A1:GZ1400"}
+# SRIT_Analysis and Operating_Limits: the tables end at AL / AQ, those of Early_Warning and Friction_Match at AC31 / AI28; the chart points to the right of them are #N/A on purpose (no point)
+AREA = {"SRIT_Analysis": "A1:AL1300", "Operating_Limits": "A1:AQ1300", "Early_Warning": "A1:AC31", "Friction_Match": "A1:AI28", "Acid_Gas_EOS": "A1:AB140", "AG_SRIT": "A1:AB100", "AG_Calc": "A1:GZ1400"}
 errs = {sh: errors_in(sh, AREA.get(sh, "A1:FZ1300"))[:120] for sh in ("Control", "Wells", "Daily_Monitor", "Calibration", "Sensitivity", "Prosper_Results", "Prosper_Readback") + NEW_SHEETS}
 inner_ = {"working tables": errors_in("Early_Warning", "A100:AO208")}
 print("   chart points left empty on purpose:", {sh: errors_in(sh, "A1:FZ1300")[:160] for sh in AREA})

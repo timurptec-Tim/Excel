@@ -1,7 +1,7 @@
 Attribute VB_Name = "RLIC_Prosper_Link"
 '==============================================================================
 ' RLIC injector well model  -  Excel <-> PROSPER link via Petex OpenServer
-' Version V7 (early warning and tubing friction match, 28-Dec-2026)
+' Version V9 (status import reads any well-name spelling, text numbers, psia / psig, 28-Dec-2026)
 '
 ' Import into RLIC_Prosper_Well_Model (saved as .xlsm):
 '   Alt+F11 > File > Import File > RLIC_Prosper_Link.bas, then run InstallButtons.
@@ -57,7 +57,6 @@ Private gErrors As Long
 Private gWarnings As Long
 Private gBusy As Boolean
 Private gAbort As Boolean
-Private gCalcMode As Long
 Private gLogRow As Long
 
 Private Const SH_CTRL As String = "Control"
@@ -121,8 +120,40 @@ Private Function IsNumText(ByVal s As String) As Boolean
             Exit Function
         End If
     Next i
-    IsNumText = (digits > 0)
+    If digits > 0 Then IsNumText = (Abs(Val(s)) < 1E+30)      ' 3.4E+35 = "no value" in Petex programs
 End Function
+
+' Last used row of a column / last used column of a row. Not End(xlUp): that stops at the
+' last visible cell, so a filter or hidden rows would hide data from the macros.
+Private Function LastRow(ByVal ws As Worksheet, ByVal c As Long) As Long
+    Dim v As Variant, i As Long
+    i = ws.UsedRange.Row + ws.UsedRange.Rows.Count - 1
+    If i < 2 Then i = 2
+    v = ws.Range(ws.Cells(1, c), ws.Cells(i, c)).Value
+    For i = UBound(v, 1) To 1 Step -1
+        If IsError(v(i, 1)) Then Exit For
+        If Len(SafeStr(v(i, 1))) > 0 Then Exit For
+    Next i
+    LastRow = IIf(i < 1, 1, i)
+End Function
+
+Private Function LastCol(ByVal ws As Worksheet, ByVal r As Long) As Long
+    Dim v As Variant, i As Long
+    i = ws.UsedRange.Column + ws.UsedRange.Columns.Count - 1
+    If i < 2 Then i = 2
+    v = ws.Range(ws.Cells(r, 1), ws.Cells(r, i)).Value
+    For i = UBound(v, 2) To 1 Step -1
+        If IsError(v(1, i)) Then Exit For
+        If Len(SafeStr(v(1, i))) > 0 Then Exit For
+    Next i
+    LastCol = IIf(i < 1, 1, i)
+End Function
+
+' All rows visible: inserting and filling rows works on visible rows only.
+Private Sub ShowAllRows(ByVal ws As Worksheet)
+    On Error Resume Next
+    If ws.FilterMode Then ws.ShowAllData
+End Sub
 
 Private Function ToNum(ByVal s As String) As Variant
     s = Trim$(s)
@@ -267,7 +298,7 @@ End Sub
 Private Function NextLogRow() As Long
     Dim ws As Worksheet
     Set ws = ThisWorkbook.Worksheets(SH_LOG)
-    NextLogRow = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row + 1
+    NextLogRow = LastRow(ws, 1) + 1
     If NextLogRow < 4 Then NextLogRow = 4
 End Function
 
@@ -276,7 +307,7 @@ End Function
 Private Sub TrimLog()
     Dim ws As Worksheet, lastR As Long
     Set ws = ThisWorkbook.Worksheets(SH_LOG)
-    lastR = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
+    lastR = LastRow(ws, 1)
     If lastR > 50003 Then ws.Rows("4:" & (lastR - 20000)).Delete
     gLogRow = NextLogRow()
 End Sub
@@ -299,7 +330,9 @@ Private Function StartMacro(ByVal title As String) As Boolean
     gErrors = 0
     gWarnings = 0
     gAbort = False
-    gCalcMode = Application.Calculation
+    On Error Resume Next
+    Application.EnableCancelKey = 2             ' Esc ends the macro through its error handler (xlErrorHandler)
+    On Error GoTo 0
     TrimLog
     ValidateCalibrations                        ' before calculating: PI_STATE / PI_PUSH depend on it
     Application.Calculate                       ' make sure every value read is current
@@ -313,8 +346,10 @@ Private Sub EndMacro(ByVal title As String)
     Dim msg As String
     On Error Resume Next
     Set Server = Nothing
-    Application.Calculation = gCalcMode
+    ValidateCalibrations                                 ' files saved by this macro: status right away
+    Application.Calculation = xlCalculationAutomatic     ' always: statuses must follow the inputs
     Application.Calculate
+    Application.EnableCancelKey = 1
     Application.ScreenUpdating = True
     If gErrors = 0 And gWarnings = 0 Then
         msg = title & " - completed, no errors."
@@ -379,6 +414,7 @@ Private Function DoCmd(ByVal cmd As String, ByVal well As String) As Boolean
     End If
     Exit Function
 fail:
+    If Err.Number = 18 Then gAbort = True                  ' Esc pressed
     LogLine well, "CMD", cmd, "", "VBA error: " & Err.Description
     DoCmd = False
 End Function
@@ -424,6 +460,7 @@ useSync:
     DoSlowCmd = DoCmd(cmd, well)
     Exit Function
 fail:
+    If Err.Number = 18 Then gAbort = True                  ' Esc pressed
     LogLine well, "CMD", cmd, "", "VBA error: " & Err.Description
     DoSlowCmd = False
 End Function
@@ -448,6 +485,7 @@ Private Function DoSet(ByVal tag As String, ByVal v As Variant, ByVal well As St
     End If
     Exit Function
 fail:
+    If Err.Number = 18 Then gAbort = True                  ' Esc pressed
     LogLine well, "SET", tag, s, IIf(warnOnly, "WARN: ", "") & "VBA error: " & Err.Description
     DoSet = False
 End Function
@@ -468,6 +506,7 @@ Private Function DoGet(ByVal tag As String, ByVal well As String, ByRef ok As Bo
     DoGet = s
     Exit Function
 fail:
+    If Err.Number = 18 Then gAbort = True                  ' Esc pressed
     LogLine well, "GET", tag, "", IIf(warnOnly, "WARN: ", "") & "VBA error: " & Err.Description
 End Function
 
@@ -500,12 +539,11 @@ Private Function SheetExists(ByVal sh As String) As Boolean
 End Function
 
 Private Function KeyCol(ByVal sh As String, ByVal key As String) As Long
-    Dim ws As Worksheet, c As Long, lastC As Long, kr As Long
+    Dim ws As Worksheet, c As Long, kr As Long
     If Not SheetExists(sh) Then Exit Function
     Set ws = ThisWorkbook.Worksheets(sh)
     kr = KeyRow(sh)
-    lastC = ws.Cells(kr, ws.Columns.Count).End(xlToLeft).Column
-    For c = 1 To lastC
+    For c = 1 To 80
         If UCase$(SafeStr(ws.Cells(kr, c).Value)) = UCase$(key) Then
             KeyCol = c
             Exit Function
@@ -514,12 +552,11 @@ Private Function KeyCol(ByVal sh As String, ByVal key As String) As Long
 End Function
 
 Private Function WellRow(ByVal sh As String, ByVal well As String) As Long
-    Dim ws As Worksheet, wc As Long, r As Long, lastR As Long
+    Dim ws As Worksheet, wc As Long, r As Long
     wc = KeyCol(sh, "WELL")
     If wc = 0 Then Exit Function
     Set ws = ThisWorkbook.Worksheets(sh)
-    lastR = ws.Cells(ws.Rows.Count, wc).End(xlUp).Row
-    For r = KeyRow(sh) + 1 To lastR
+    For r = KeyRow(sh) + 1 To KeyRow(sh) + 60
         If UCase$(SafeStr(ws.Cells(r, wc).Value)) = UCase$(well) Then
             WellRow = r
             Exit Function
@@ -641,7 +678,7 @@ Private Function ModelDiff(ByVal was As String, ByVal cur As String) As String
         If b(1) = "(missing)" Then
             ModelDiff = ".Out file missing"
         Else
-            ModelDiff = ".Out file changed outside these macros (" & a(1) & " -> " & b(1) & ")"
+            ModelDiff = ".Out file changed since the calibration (" & a(1) & " -> " & b(1) & ")"
         End If
     ElseIf a(2) <> b(2) Then
         ModelDiff = "Prosper_Map tags changed"
@@ -654,7 +691,7 @@ End Function
 ' Prosper_Results!CAL_CHECK (OK / INVALID: why). Calibration!PI_STATE is CURRENT
 ' only with CAL_CHECK = OK, so a calibration made on another model is never pushed.
 Private Sub ValidateCalibrations()
-    Dim ws As Worksheet, r As Long, wc As Long, sc As Long, mc As Long, cc As Long, lastR As Long
+    Dim ws As Worksheet, r As Long, wc As Long, sc As Long, mc As Long, cc As Long
     Dim well As String, model As String, cur As String, why As String, mapFp As String, prev As String
     On Error GoTo done
     Set ws = ThisWorkbook.Worksheets(SH_RES)
@@ -662,8 +699,7 @@ Private Sub ValidateCalibrations()
     mc = KeyCol(SH_RES, "CAL_MODEL"): cc = KeyCol(SH_RES, "CAL_CHECK")
     If wc = 0 Or sc = 0 Or mc = 0 Or cc = 0 Then Exit Sub
     mapFp = MapPrint()
-    lastR = ws.Cells(ws.Rows.Count, wc).End(xlUp).Row
-    For r = KeyRow(SH_RES) + 1 To lastR
+    For r = KeyRow(SH_RES) + 1 To KeyRow(SH_RES) + 60
         well = SafeStr(ws.Cells(r, wc).Value)
         If Len(well) > 0 And Len(SafeStr(ws.Cells(r, sc).Value)) > 0 Then
             model = SafeStr(ws.Cells(r, mc).Value)
@@ -682,9 +718,13 @@ done:
 End Sub
 
 ' After one of these macros saved the .Out file, its new time stamp belongs to the
-' recorded model identity (the content is what Excel pushed).
+' recorded model identity - but only when the file was still the calibrated one at the start
+' of this macro (CAL_CHECK = OK) and the calibration belongs to the Excel inputs, which every
+' run pushes again. Otherwise the old stamp stays and the calibration becomes INVALID.
 Private Sub RefreshModelStamp(ByVal well As String)
     Dim ok As Boolean, model As String, a As Variant
+    If SafeStr(GetField(SH_RES, "CAL_CHECK", well, ok, True)) <> "OK" Then Exit Sub
+    If Right$(SafeStr(GetField(SH_RES, "CAL_SIG", well, ok, True)), 10) <> "|SRC=EXCEL" Then Exit Sub
     model = SafeStr(GetField(SH_RES, "CAL_MODEL", well, ok, True))
     If Len(model) = 0 Then Exit Sub
     a = Split(model, "|")
@@ -697,6 +737,18 @@ End Sub
 Private Function WellApproved(ByVal well As String) As Boolean
     Dim ok As Boolean
     WellApproved = (UCase$(SafeStr(GetField(SH_WELLS, "APPROVED", well, ok, True))) = "Y")
+End Function
+
+Private Function AllWells() As Collection
+    Dim ws As Worksheet, wc As Long, r As Long, col As New Collection
+    Set ws = ThisWorkbook.Worksheets(SH_WELLS)
+    wc = KeyCol(SH_WELLS, "WELL")
+    r = KeyRow(SH_WELLS) + 1
+    Do While Len(SafeStr(ws.Cells(r, wc).Value)) > 0
+        col.Add SafeStr(ws.Cells(r, wc).Value)
+        r = r + 1
+    Loop
+    Set AllWells = col
 End Function
 
 Private Function RunWells() As Collection
@@ -825,7 +877,7 @@ Private Function ApplyMap(ByVal direction As String, ByVal well As String, _
 End Function
 
 Private Function OpenWell(ByVal well As String) As Boolean
-    Dim f As String
+    Dim f As String, w As Variant
     f = WellFile(well)
     If Len(f) = 0 Then
         LogLine well, "OPEN", "", "", "No PROSPER file name on Wells sheet"
@@ -835,6 +887,14 @@ Private Function OpenWell(ByVal well As String) As Boolean
         LogLine well, "OPEN", f, "", "File not found"
         Exit Function
     End If
+    For Each w In AllWells()
+        If CStr(w) <> well Then
+            If UCase$(WellFile(CStr(w))) = UCase$(f) Then
+                LogLine well, "OPEN", f, "", "Same PROSPER file as well " & w & " on the Wells sheet - not opened, one file per well"
+                Exit Function
+            End If
+        End If
+    Next w
     OpenWell = DoSlowCmd(Replace(Ctl(7), "{file}", f), well)
 End Function
 
@@ -972,6 +1032,14 @@ Private Sub ClearRunResults(ByVal well As String)
     SetField SH_RES, "ITER", well, Empty
     SetField SH_RES, "ERR", well, Empty
     SetField SH_RES, "RESULT_TIME", well, Empty
+    SetField SH_RES, "RES_SIG", well, Empty
+End Sub
+
+' Complete results read: their time and the inputs they belong to (Calibration shows them as
+' "outdated" when the inputs change).
+Private Sub MarkResult(ByVal well As String)
+    SetField SH_RES, "RESULT_TIME", well, Now
+    SetField SH_RES, "RES_SIG", well, CalSigUsed(well)
 End Sub
 
 ' Read the current PI from PROSPER into Prosper_Results (tag of the PUSH row of the knob key).
@@ -1002,6 +1070,7 @@ Public Sub PushInputs()
                 ReadFilePI CStr(w)
                 ClearRunResults CStr(w)              ' the model changes: old results no longer apply
                 ok = ApplyMap("PUSH", CStr(w))
+                If ok Then ok = NativePiIfFileCal(CStr(w))
                 If ok Then
                     msg = "Inputs pushed"
                 Else
@@ -1030,7 +1099,7 @@ Public Sub PullInputs()
     On Error GoTo fail
     Set ws = ThisWorkbook.Worksheets(SH_RB)
     Set mp = ThisWorkbook.Worksheets(SH_MAP)
-    ws.Range(ws.Cells(4, 1), ws.Cells(Application.Max(4, ws.Cells(ws.Rows.Count, 1).End(xlUp).Row), 7)).ClearContents
+    ws.Range(ws.Cells(4, 1), ws.Cells(Application.Max(4, LastRow(ws, 1)), 7)).ClearContents
     out = 4
     If Connect() Then
         For Each w In RunWells()
@@ -1047,8 +1116,12 @@ Public Sub PullInputs()
                             fld = SafeStr(mp.Cells(r, 6).Value)
                             tag = SafeStr(mp.Cells(r, 7).Value)
                             If TagUsable(tag) Then
-                                s = DoGet(tag, CStr(w), ok)
+                                s = DoGet(tag, CStr(w), ok, Not MapRequired(mp, r))
                                 pv = ToNum(s)
+                                If ok And Not IsNum(pv) Then
+                                    LogLine CStr(w), "GET", tag, s, "WARN: PROSPER returned no number - not compared"
+                                    ok = False
+                                End If
                                 xv = GetField(sh, fld, CStr(w), okF, True)
                                 ws.Cells(out, 1).Value = w
                                 ws.Cells(out, 2).Value = mp.Cells(r, 4).Value
@@ -1097,7 +1170,9 @@ Public Sub RunAtTestIWHP()
             SetStatus T & ": " & w
             ClearRunResults CStr(w)
             If PrepareWell(CStr(w)) Then
-                If Not ApplyMap("RUN", CStr(w)) Then
+                If Not UseCalibratedPI(CStr(w)) Then
+                    msg = "Calibrated PI could not be set - calculation skipped"
+                ElseIf Not ApplyMap("RUN", CStr(w)) Then
                     msg = "Run conditions missing or not set (test IWHP / temperature) - calculation skipped"
                     LogLine CStr(w), "RUN", "", "", msg
                 ElseIf Not RunCalc(CStr(w)) Then
@@ -1106,7 +1181,7 @@ Public Sub RunAtTestIWHP()
                     msg = "Calculation done but required results could not be read - see Log"
                 Else
                     msg = "System calc OK"
-                    SetField SH_RES, "RESULT_TIME", CStr(w), Now
+                    MarkResult CStr(w)
                 End If
                 ReadPI CStr(w)
                 WriteResult CStr(w), "RUN", msg & " [" & gInputsNote & "]"
@@ -1242,7 +1317,7 @@ Private Function CalibrateOne(ByVal well As String) As String
             ' Accepted: every required result is a number. Save (if allowed) first, then
             ' record the calibration with the model identity of the file as it now is.
             SetField SH_RES, "PR_PI", well, xBest
-            SetField SH_RES, "RESULT_TIME", well, Now
+            MarkResult well
             msg = "Calibrated: PI = " & Format$(xBest, "0.000") & " in " & it & " runs; " & SaveIfAllowed(well, True)
             SetField SH_RES, "CAL_TIME", well, Now
             SetField SH_RES, "CAL_PI", well, xBest
@@ -1283,7 +1358,7 @@ restore:
     If okBack And Abs(xBack - piOrig) <= 0.0001 * Application.Max(1, Abs(piOrig)) Then
         SetField SH_RES, "PR_PI", well, piOrig
         If RunCalc(well) Then
-            If ApplyMap("RESULT", well) Then SetField SH_RES, "RESULT_TIME", well, Now
+            If ApplyMap("RESULT", well) Then MarkResult well
         End If
         msg = msg & " PROSPER memory reset to the pre-calibration PI " & Format$(piOrig, "0.000") & " (read back OK)." & fileNote
     Else
@@ -1349,7 +1424,7 @@ Private Sub AddHistory(ByVal well As String, ByVal macro As String, ByVal msg As
         LogLine well, "HISTORY", SH_HIST, "", "WARN: key row H_TIME not found - calibration not added to the history"
         Exit Sub
     End If
-    r = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row + 1
+    r = LastRow(ws, 1) + 1
     If r <= kr Then r = kr + 1
     If r > kr + 1 Then
         For c = 1 To 60                                 ' same number formats below the prepared rows
@@ -1466,6 +1541,21 @@ Private Function UseCalibratedPI(ByVal well As String) As Boolean
     If ok And IsNum(v) Then UseCalibratedPI = DoSet(tag, v, well)
 End Function
 
+' "Push inputs" writes the Excel inputs over those in the file. A PI calibrated on the file's own
+' inputs (Control!C21 = N) does not belong to them, so the native II goes in instead.
+Private Function NativePiIfFileCal(ByVal well As String) As Boolean
+    Dim tag As String, v As Variant, ok As Boolean
+    NativePiIfFileCal = True
+    If SafeStr(GetField(SH_CAL, "PI_STATE", well, ok, True)) <> "CURRENT" Then Exit Function
+    If Right$(SafeStr(GetField(SH_RES, "CAL_SIG", well, ok, True)), 9) <> "|SRC=FILE" Then Exit Function
+    tag = MapTag(Ctl(12), "PUSH", WellType(well))
+    If Len(tag) = 0 Then Exit Function
+    v = GetField(SH_CAL, "II_CAL", well, ok, True)
+    If Not ok Or Not IsNum(v) Then Exit Function
+    LogLine well, "PUSH", "PI", v, "WARN: the calibrated PI was found with the inputs in the .Out file, not with the Excel inputs - native II pushed, recalibrate"
+    NativePiIfFileCal = DoSet(tag, v, well)
+End Function
+
 Private Function Clamp(ByVal x As Double, ByVal ref As Double) As Double
     If x < ref / 10 Then x = ref / 10
     If x > ref * 10 Then x = ref * 10
@@ -1509,7 +1599,10 @@ Public Sub PushCalibrateAll()
     Dim w As Variant, msg As String
     If Not StartMacro(T) Then Exit Sub
     On Error GoTo fail
-    If Connect() Then
+    If UCase$(Ctl(21)) <> "Y" Then
+        ' the next macros would run on the inputs in the .Out file, so the new PI would count as OUTDATED at once
+        LogLine "", "CALIBRATE", "Control!C21", Ctl(21), "Not started: Push + calibrate needs Control!C21 = Y. With C21 = N use 'Calibrate PI' (inputs of the .Out file)"
+    ElseIf Connect() Then
         For Each w In RunWells()
             If gAbort Then Exit For
             SetStatus T & ": " & w
@@ -1740,7 +1833,7 @@ Public Sub RunSRIT()
     Dim sa As Worksheet, sd As Worksheet, w As Variant, well As String, wtype As String, kT As Long, kD As Long
     Dim r As Long, lastD As Long, nT As Long, i As Long, tests() As Long, allTests As Boolean, stopMsg As String
     Dim cII As Long, cP As Long, cRun As Long, piTag As String, prTag As String
-    Dim pi0 As Double, p0 As Double, ok As Boolean, n1 As Long, n2 As Long, m As Long, note As String
+    Dim pi0 As Double, p0 As Double, ok As Boolean, n1 As Long, n2 As Long, m As Long, note As String, nAll As Long
     If Not StartMacro(T) Then Exit Sub
     On Error GoTo fail
     Set sa = ThisWorkbook.Worksheets(SH_SA)
@@ -1752,7 +1845,7 @@ Public Sub RunSRIT()
         LogLine "", "SRIT", SH_SA, "", "Key rows ST_WELL / SD_WELL not found in column A"
     ElseIf Connect() Then
         cII = ColOf(sa, kT, "ST_II"): cP = ColOf(sa, kT, "ST_PRES"): cRun = ColOf(sa, kT, "ST_RUN")
-        lastD = sd.Cells(sd.Rows.Count, 1).End(xlUp).Row
+        lastD = LastRow(sd, 1)
         For Each w In RunWells()
             If gAbort Then Exit For
             well = CStr(w)
@@ -1818,8 +1911,10 @@ Public Sub RunSRIT()
                     End If
                     If gAbort Then Exit For
                 Next i
+                nAll = nAll + nT
             End If
         Next w
+        If nAll = 0 Then LogLine "", "SRIT", SH_SA, "", "WARN: no usable step-rate test for the wells with Run = Y - nothing calculated"
     End If
 done:
     EndMacro T
@@ -1828,6 +1923,13 @@ fail:
     RuntimeFail T
     Resume done
 End Sub
+
+' Injection temperature of a step; empty = the temperature on Wells, as in the sheet formulas
+' (without this PROSPER would keep the temperature of the step before).
+Private Function StepTemp(ByVal v As Variant, ByVal well As String) As Variant
+    Dim ok As Boolean
+    If IsNum(v) Then StepTemp = v Else StepTemp = GetField(SH_CAL, "TEST_WHT", well, ok, True)
+End Function
 
 ' One pass over the usable steps of a test with the model now in PROSPER memory.
 ' Returns the number of steps calculated; m = number of usable steps.
@@ -1853,7 +1955,7 @@ Private Function SritPass(ByVal sd As Worksheet, ByVal kD As Long, ByVal lastD A
                 whp = sd.Cells(r, cW).Value
                 If (st = "fit" Or st = "above fracture") And IsNum(whp) And Not gAbort Then
                     m = m + 1
-                    wht = sd.Cells(r, cH).Value
+                    wht = StepTemp(sd.Cells(r, cH).Value, well)
                     okT = True
                     If Len(whtTag) > 0 And IsNum(wht) Then okT = DoSet(whtTag, wht, well)
                     If okT Then
@@ -2111,7 +2213,7 @@ Public Sub RunFriction()
         LogLine "", "FRICTION", SH_FM, "", "Key rows FM_WELL / SD_WELL not found in column A"
     ElseIf Connect() Then
         cX = ColOf(sd, kD, "SD_FX"): cN = ColOf(sd, kD, "SD_FN"): cT = ColOf(sd, kD, "SD_DATE"): cP = ColOf(sd, kD, "SD_PWF")
-        lastD = sd.Cells(sd.Rows.Count, 1).End(xlUp).Row
+        lastD = LastRow(sd, 1)
         For Each w In RunWells()
             If gAbort Then Exit For
             well = CStr(w)
@@ -2238,7 +2340,7 @@ Private Function BhpAtRate(ByVal sd As Worksheet, ByVal kD As Long, ByVal r As L
     Dim q As Double, qm As Double, x As Double, f As Double, ok As Boolean, okB As Boolean, i As Long, wht As Variant, whtTag As String
     qm = sd.Cells(r, ColOf(sd, kD, "SD_RATE")).Value
     whtTag = MapTag("WHT", "RUN", wtype)
-    wht = sd.Cells(r, ColOf(sd, kD, "SD_WHT")).Value
+    wht = StepTemp(sd.Cells(r, ColOf(sd, kD, "SD_WHT")).Value, well)
     If Len(whtTag) > 0 And IsNum(wht) Then
         If Not DoSet(whtTag, wht, well) Then Exit Function
     End If
@@ -2337,69 +2439,163 @@ End Sub
 
 '------------------------------------------------------------------------------
 ' Load an RLIC status workbook into Daily_Monitor.
-' Source layout: on each sheet, row 2 holds block headers Well|Date|Rate|IWHP|...,
-' data from row 3. The source is read into memory and closed before Daily_Monitor
-' is touched. Only the dates present in the file are overwritten (a blank rate /
-' IWHP for an imported date clears that cell); other dates keep their values.
-' V2 rules:
-'   * a number stored as text ("5892", " 476.6 ") is read as a number;
-'   * the same well and date repeated anywhere in the file (same block, another
-'     block or another sheet): a value beats a blank; between two different values
-'     the later row wins and the conflict is logged as a warning;
-'   * Choke (5th block column, header "Choke") is imported when present; a block
-'     without a Choke column leaves the Daily_Monitor choke untouched;
+' Source layout: row 2 of every sheet holds the headers of one or more tables
+' (Well, Date, Rate, IWHP, Choke ...), data from row 3. The columns are found by their
+' header, so their order does not matter. The source is read into memory and closed
+' before Daily_Monitor is touched. Only the dates present in the file are overwritten
+' (a blank rate / IWHP for an imported date clears that cell); other dates keep their values.
+' Rules:
+'   * Control!C31 = REPLACE ALL (as delivered, because the file holds example data): all
+'     Rate / IWHP / Choke values are removed first, then the cell is set to UPDATE;
+'   * wells are matched by number and letter: "RLIC-1", "rlic 01", "RLIC1" and "XX-1" are
+'     the same well (WellKey). Rows without a well name, or of a well that is not in this
+'     workbook, are not imported: they are counted and reported;
+'   * IWHP: psia in the file (Control!C30, the column header or the cell itself) is
+'     converted to psig, because all calculations use psig;
+'   * numbers stored as text are read: "5892", " 476.6 ", "6,123.4", "512 psi";
+'   * dates stored as text are read as day/month/year or year-month-day, never by the
+'     regional settings of the PC. Impossible dates are counted and reported;
+'   * the same well and date repeated anywhere in the file: a value beats a blank; between
+'     two different values the later row wins and the conflict is reported;
+'   * a table without a Choke column leaves the Daily_Monitor choke untouched;
 '   * dates after the last Daily_Monitor date extend Daily_Monitor and Plot first
 '     (never past today); future dates and dates before the first date are counted
 '     and ignored.
 '------------------------------------------------------------------------------
 Public Sub ImportStatusData()
     Const T As String = "Import status data"
-    Dim fn As Variant, src As Workbook, sws As Worksheet, dm As Worksheet
-    Dim c As Long, lastC As Long, lastR As Long, r As Long, wname As String, blk As Long
+    Dim fn As Variant, src As Workbook, sws As Worksheet, dm As Worksheet, ct As Worksheet, wbk As Workbook
+    Dim c As Long, c2 As Long, lastC As Long, lastR As Long, r As Long, blk As Long, h As String
     Dim d0 As Long, nDays As Long, lastDm As Long, idx As Long, dn As Long, dmLastC As Long
-    Dim hdrArr As Variant, srcArr As Variant, dstArr As Variant, v As Variant, x As Double
-    Dim blocks As New Collection, item As Variant, seen() As Integer, k As Long
-    Dim nRows As Long, nOut As Long, nBefore As Long, nBlocks As Long, missing As String
+    Dim hdrArr As Variant, srcArr As Variant, dstArr As Variant, colArr As Variant, v As Variant, x As Double
+    Dim data() As Variant, cols() As Variant, tblName() As String, tgt() As Long, maxR As Long
+    Dim seen() As Integer, k As Long, nK As Long, nb As Long, i As Long, j As Long
+    Dim nRows As Long, nOut As Long, nBefore As Long, nBlocks As Long, missing As String, nHere As Long
     Dim maxDn As Long, dLast As Long, nAdded As Long, nConf As Long, nText As Long, plL As Long, plC As Long
-    Dim nb As Long, i As Long, j As Long, nK As Long, blkOf() As Long, wOf() As String, srcCh As Boolean
+    Dim nNoWell As Long, nOther As Long, nBadDate As Long, sBadDate As String, nDM As Long, nHighCh As Long, nTables As Long, nMatched As Long
+    Dim nm As String, lastNm As String, lastBlk As Long, unitFile As String, unitCol As String, replaceAll As Boolean, wasOpen As Boolean, ambiguous As Boolean
     fn = Application.GetOpenFilename("Excel files (*.xlsx;*.xlsm;*.xls),*.xlsx;*.xlsm;*.xls", , "Select RLIC status workbook")
     If VarType(fn) = vbBoolean Then Exit Sub
     If Not StartMacro(T) Then Exit Sub
     On Error GoTo fail
 
-    ' 1. Daily_Monitor / Plot layout (read before any other workbook is opened:
-    '    End(xlUp) is not reliable once another workbook has been opened and closed)
+    ' 1. Settings and Daily_Monitor / Plot layout
+    Set ct = ThisWorkbook.Worksheets(SH_CTRL)
+    unitFile = LCase$(SafeStr(ct.Range("C30").Value))
+    If unitFile <> "psia" Then unitFile = "psig"
+    replaceAll = (UCase$(SafeStr(ct.Range("C31").Value)) = "REPLACE ALL")
+    If Not replaceAll And Len(SafeStr(ct.Range("C32").Value)) > 0 And LCase$(SafeStr(ct.Range("C32").Value)) <> unitFile Then
+        LogLine "", "IMPORT", "Control!C30", unitFile, "ERROR: the IWHP unit was changed after the last import. Nothing imported. Set Control!C31 to REPLACE ALL and import the complete status file"
+        GoTo done
+    End If
     Set dm = ThisWorkbook.Worksheets(SH_DM)
     Layout lastDm, dmLastC, plL, plC
     hdrArr = dm.Range(dm.Cells(3, 1), dm.Cells(4, dmLastC)).Value
     d0 = CLng(Int(CDbl(dm.Range("A5").Value)))
     dLast = CLng(Int(CDbl(dm.Cells(lastDm, 1).Value)))
 
-    ' 2. Read every Well block of the source into memory, then close it
-    Set src = Workbooks.Open(CStr(fn), ReadOnly:=True)
+    ' 2. Read every table of the source into memory, then close it
+    For Each wbk In Application.Workbooks               ' already open in Excel: use it and leave it open
+        If LCase$(wbk.FullName) = LCase$(CStr(fn)) Then
+            Set src = wbk
+            wasOpen = True
+        End If
+    Next wbk
+    If src Is Nothing Then Set src = Workbooks.Open(CStr(fn), ReadOnly:=True)
     For Each sws In src.Worksheets
-        lastC = sws.Cells(2, sws.Columns.Count).End(xlToLeft).Column
+        lastC = LastCol(sws, 2)
         For c = 1 To lastC
-            If SafeStr(sws.Cells(2, c).Value) = "Well" Then
-                lastR = sws.Cells(sws.Rows.Count, c + 1).End(xlUp).Row
-                If lastR >= 3 Then
-                    blocks.Add Array(sws.Name & " col " & c, sws.Range(sws.Cells(3, c), sws.Cells(lastR, c + 4)).Value, _
-                                     (UCase$(SafeStr(sws.Cells(2, c + 4).Value)) = "CHOKE"))
+            If UCase$(SafeStr(sws.Cells(2, c).Value)) = "WELL" Then
+                nTables = nTables + 1
+                colArr = Array(0, 0, 0, 0, "")           ' Date, Rate, IWHP, Choke, unit written in the IWHP header
+                c2 = c + 1
+                Do While c2 <= lastC
+                    h = UCase$(SafeStr(sws.Cells(2, c2).Value))
+                    If h = "" Or h = "WELL" Then Exit Do
+                    If Left$(h, 4) = "DATE" And colArr(0) = 0 Then colArr(0) = c2 - c + 1
+                    If Left$(h, 4) = "RATE" And colArr(1) = 0 Then colArr(1) = c2 - c + 1
+                    If Left$(h, 4) = "IWHP" And colArr(2) = 0 Then
+                        colArr(2) = c2 - c + 1
+                        If InStr(1, h, "PSIA") > 0 Then colArr(4) = "psia"
+                        If InStr(1, h, "PSIG") > 0 Then colArr(4) = "psig"
+                    End If
+                    If Left$(h, 5) = "CHOKE" And colArr(3) = 0 Then colArr(3) = c2 - c + 1
+                    c2 = c2 + 1
+                Loop
+                If colArr(0) = 0 Or colArr(1) = 0 Or colArr(2) = 0 Then
+                    LogLine "", "IMPORT", sws.Name & " col " & c, "", "WARN: table without a Date, Rate or IWHP column - skipped"
+                Else
+                    lastR = LastRow(sws, c + colArr(0) - 1)
+                    If lastR >= 3 Then
+                        nb = nb + 1
+                        ReDim Preserve data(1 To nb)
+                        ReDim Preserve cols(1 To nb)
+                        ReDim Preserve tblName(1 To nb)
+                        data(nb) = sws.Range(sws.Cells(3, c), sws.Cells(lastR, c2 - 1)).Value
+                        cols(nb) = colArr
+                        tblName(nb) = sws.Name & " col " & c
+                    End If
                 End If
             End If
         Next c
     Next sws
-    src.Close SaveChanges:=False
+    If Not wasOpen Then src.Close SaveChanges:=False
     Set src = Nothing
+    If nb = 0 Then
+        LogLine "", "IMPORT", CStr(fn), "", IIf(nTables > 0, "ERROR: the file has headers but no data rows. Nothing imported", _
+                "ERROR: no status table found (row 2 must hold the headers Well, Date, Rate, IWHP). Nothing imported")
+        GoTo done
+    End If
 
-    ' 3. Extend Daily_Monitor / Plot when the file holds newer dates (future dates never extend it)
-    For Each item In blocks
-        srcArr = item(1)
+    ' 3. Daily_Monitor block of every row (0 = not imported)
+    For i = 1 To nb
+        If UBound(data(i), 1) > maxR Then maxR = UBound(data(i), 1)
+    Next i
+    ReDim tgt(1 To nb, 1 To maxR)
+    For i = 1 To nb
+        srcArr = data(i)
+        colArr = cols(i)
+        lastNm = ""
+        lastBlk = 0
         For r = 1 To UBound(srcArr, 1)
-            dn = DateNum(srcArr(r, 2))
-            If dn > maxDn And dn <= TodayNum() Then maxDn = dn
+            nm = SafeStr(srcArr(r, 1))
+            If Len(nm) = 0 Then
+                If Len(SafeStr(srcArr(r, colArr(0)))) > 0 Then nNoWell = nNoWell + 1
+            Else
+                If nm <> lastNm Then
+                    lastNm = nm
+                    lastBlk = DmBlock(hdrArr, nm)
+                    If lastBlk = 0 And InStr(1, missing & ",", " " & nm & ",") = 0 And Len(missing) < 200 Then missing = missing & IIf(Len(missing) > 0, ",", "") & " " & nm
+                End If
+                If lastBlk = 0 Then
+                    nOther = nOther + 1
+                Else
+                    dn = DateNum(srcArr(r, colArr(0)), ambiguous)
+                    If ambiguous Then nDM = nDM + 1
+                    If dn <= 0 Then
+                        If Len(SafeStr(srcArr(r, colArr(0)))) > 0 Or Len(SafeStr(srcArr(r, colArr(1)))) > 0 Then
+                            nBadDate = nBadDate + 1
+                            If nBadDate <= 5 Then sBadDate = sBadDate & IIf(nBadDate > 1, "; ", "") & nm & " """ & SafeStr(srcArr(r, colArr(0))) & """"
+                        End If
+                    Else
+                        If dn > TodayNum() Then
+                            nOut = nOut + 1
+                        Else
+                            tgt(i, r) = lastBlk
+                            nMatched = nMatched + 1
+                            If dn > maxDn Then maxDn = dn
+                        End If
+                    End If
+                End If
+            End If
         Next r
-    Next item
+    Next i
+    If nMatched = 0 Then
+        LogLine "", "IMPORT", CStr(fn), "", "ERROR: no usable row in this file. Nothing imported (reasons in the next lines)"
+        GoTo warnings
+    End If
+
+    ' 4. Extend Daily_Monitor / Plot when the file holds newer dates (future dates never extend it)
     If maxDn > dLast Then
         nAdded = ExtendDays(maxDn, lastDm, dmLastC, plL, plC)
         LogLine "", "EXTEND", SH_DM, nAdded, "OK"
@@ -2407,135 +2603,241 @@ Public Sub ImportStatusData()
     End If
     nDays = lastDm - 4
 
-    ' 4. Merge into Daily_Monitor one well at a time, over every block of the file that
-    '    belongs to that well (file order), so duplicates are handled across blocks and sheets
-    nb = blocks.Count
-    If nb > 0 Then
-        ReDim blkOf(1 To nb)
-        ReDim wOf(1 To nb)
+    ' 5. First import, or on request: remove what is there, so example data and real data never mix
+    If replaceAll Then
+        For c = 2 To UBound(hdrArr, 2)
+            Select Case SafeStr(hdrArr(2, c))
+                Case "Rate", "IWHP", "Choke"
+                    dm.Range(dm.Cells(5, c), dm.Cells(lastDm, c)).ClearContents
+            End Select
+        Next c
+        LogLine "", "IMPORT", "Control!C31 = REPLACE ALL", "", "OK"
     End If
-    i = 0
-    For Each item In blocks
-        i = i + 1
-        srcArr = item(1)
-        wname = ""
-        For r = 1 To UBound(srcArr, 1)
-            wname = SafeStr(srcArr(r, 1))
-            If Len(wname) > 0 Then Exit For
-        Next r
-        wOf(i) = wname
-        If Len(wname) = 0 Then
-            LogLine "", "IMPORT", CStr(item(0)), "", "WARN: block has no well name - skipped"
-        Else
-            blkOf(i) = DmBlock(hdrArr, wname)
-            If blkOf(i) = 0 Then missing = missing & " " & wname
-        End If
-    Next item
-    For i = 1 To nb
-        If blkOf(i) > 0 Then
-            blk = blkOf(i)
+
+    ' 6. Merge into Daily_Monitor one well at a time, over every table of the file (file order),
+    '    so duplicates are handled across tables and sheets
+    For blk = 2 To UBound(hdrArr, 2)
+        If SafeStr(hdrArr(2, blk)) = "Rate" And Len(SafeStr(hdrArr(1, blk))) > 0 Then
+            nHere = 0
             nK = 2                                         ' Rate, IWHP (+ Choke when Daily_Monitor has it)
             If blk + 2 <= UBound(hdrArr, 2) Then
                 If UCase$(SafeStr(hdrArr(2, blk + 2))) = "CHOKE" Then nK = 3
             End If
-            ReDim seen(1 To nDays, 1 To 3)                ' 0 = not in file, 1 = blank in file, 2 = value in file
-            dstArr = dm.Range(dm.Cells(5, blk), dm.Cells(lastDm, blk + nK - 1)).Value
-            For j = i To nb
-                If blkOf(j) = blk Then
-                    item = blocks(j)
-                    srcArr = item(1)
-                    srcCh = item(2)
-                    wname = wOf(j)
-                    For r = 1 To UBound(srcArr, 1)
-                        If SafeStr(srcArr(r, 1)) = "" Or UCase$(SafeStr(srcArr(r, 1))) = UCase$(wname) Then
-                            dn = DateNum(srcArr(r, 2))
-                            If dn > 0 Then
-                                idx = dn - d0 + 1
-                                If idx >= 1 And idx <= nDays Then
-                                    For k = 1 To nK                ' 1 = Rate, 2 = IWHP, 3 = Choke
-                                        If k < 3 Or srcCh Then
-                                            v = srcArr(r, 2 + k)
-                                            If ImportNum(v, x) Then
-                                                If seen(idx, k) = 2 Then
-                                                    If dstArr(idx, k) <> x Then
-                                                        nConf = nConf + 1
-                                                        If nConf <= 50 Then
-                                                            LogLine wname, "IMPORT", Format$(CDate(dn), "dd-mmm-yyyy") & " " & Choose(k, "Rate", "IWHP", "Choke"), x, _
-                                                                    "WARN: well and date repeated with a different value - later row kept (earlier value " & dstArr(idx, k) & ")"
-                                                        End If
-                                                    End If
-                                                End If
-                                                dstArr(idx, k) = x
-                                                seen(idx, k) = 2
-                                            Else
-                                                If Len(SafeStr(v)) > 0 Or IsError(v) Then nText = nText + 1
-                                                If seen(idx, k) <> 2 Then
-                                                    dstArr(idx, k) = Empty
-                                                    seen(idx, k) = 1
-                                                End If
-                                            End If
-                                        End If
-                                    Next k
-                                    nRows = nRows + 1
-                                ElseIf idx < 1 Then
-                                    nBefore = nBefore + 1
-                                Else
-                                    nOut = nOut + 1
-                                End If
+            For j = 1 To nb
+                For r = 1 To maxR
+                    If tgt(j, r) = blk Then Exit For
+                Next r
+                If r <= maxR Then                            ' this table holds rows of the well
+                    If nHere = 0 Then
+                        ReDim seen(1 To nDays, 1 To 3)     ' 0 = not in file, 1 = blank in file, 2 = value in file
+                        dstArr = dm.Range(dm.Cells(5, blk), dm.Cells(lastDm, blk + nK - 1)).Value
+                    End If
+                    srcArr = data(j)
+                    colArr = cols(j)
+                    unitCol = colArr(4)
+                    If unitCol = "" Then unitCol = unitFile
+                    nm = SafeStr(srcArr(r, 1))
+                    nBlocks = nBlocks + 1
+                    k = nRows
+                    For r = r To maxR
+                        If tgt(j, r) = blk Then
+                            dn = DateNum(srcArr(r, colArr(0)), ambiguous)
+                            idx = dn - d0 + 1
+                            If idx < 1 Then
+                                nBefore = nBefore + 1
+                            ElseIf idx > nDays Then
+                                nOut = nOut + 1
+                            Else
+                                MergeRow srcArr, r, colArr, unitCol, idx, nK, dstArr, seen, SafeStr(hdrArr(1, blk)), nConf, nText, nHighCh
+                                nRows = nRows + 1
+                                nHere = nHere + 1
                             End If
                         End If
                     Next r
-                    LogLine wname, "IMPORT", CStr(item(0)), "", "OK"
-                    nBlocks = nBlocks + 1
-                    If j > i Then blkOf(j) = 0             ' merged: do not process again
+                    LogLine SafeStr(hdrArr(1, blk)), "IMPORT", tblName(j) & IIf(UCase$(nm) = UCase$(SafeStr(hdrArr(1, blk))), "", " (" & nm & ")"), nRows - k, "OK"
                 End If
             Next j
-            dm.Range(dm.Cells(5, blk), dm.Cells(lastDm, blk + nK - 1)).Value = dstArr
-            For idx = 1 To nDays                        ' blank in the file and no value: make sure the cell is empty
-                For k = 1 To nK
-                    If seen(idx, k) = 1 Then dm.Cells(4 + idx, blk + k - 1).ClearContents
-                Next k
-            Next idx
+            If nHere > 0 Then
+                dm.Range(dm.Cells(5, blk), dm.Cells(lastDm, blk + nK - 1)).Value = dstArr
+                For idx = 1 To nDays                       ' blank in the file and no value: make sure the cell is empty
+                    For k = 1 To nK
+                        If seen(idx, k) = 1 Then dm.Cells(4 + idx, blk + k - 1).ClearContents
+                    Next k
+                Next idx
+            ElseIf replaceAll Then
+                LogLine SafeStr(hdrArr(1, blk)), "IMPORT", "", "", "WARN: no data for this well in the file - its columns are empty now"
+            End If
         End If
-    Next i
-    If Len(missing) > 0 Then LogLine "", "IMPORT", "", "", "WARN: wells not in Daily_Monitor:" & missing
+    Next blk
+    ct.Range("C31").Value = "UPDATE"
+    ct.Range("C32").Value = unitFile
+
+warnings:
+    If nOther > 0 Then LogLine "", "IMPORT", "", nOther, "WARN: rows of wells that are not in this workbook were not imported:" & missing
+    If nNoWell > 0 Then LogLine "", "IMPORT", "", nNoWell, "WARN: rows with an empty Well cell were not imported"
+    If nBadDate > 0 Then LogLine "", "IMPORT", "", nBadDate, "WARN: rows with an impossible or missing date were not imported: " & sBadDate
+    If nDM > 0 Then LogLine "", "IMPORT", "", nDM, "WARN: dates stored as text such as 05/03/2026 were read as day/month/year - check them"
     If nBefore > 0 Then LogLine "", "IMPORT", "", nBefore, "WARN: rows dated before the first Daily_Monitor date were ignored"
     If nOut > 0 Then LogLine "", "IMPORT", "", nOut, "WARN: rows dated after today / outside the Daily_Monitor date range were ignored"
     If nConf > 0 Then LogLine "", "IMPORT", "", nConf, "WARN: repeated well / date with conflicting values (later row kept)"
-    If nText > 0 Then LogLine "", "IMPORT", "", nText, "WARN: Rate / IWHP / Choke cells with unreadable text or errors were treated as blank"
+    If nText > 0 Then LogLine "", "IMPORT", "", nText, "WARN: Rate / IWHP / Choke cells with unreadable text, a date, an error or an impossible negative value were treated as blank"
+    If nHighCh > 0 Then LogLine "", "IMPORT", "", nHighCh, "WARN: choke openings above 100 % - check them"
 done:
     On Error Resume Next
-    If Not src Is Nothing Then src.Close SaveChanges:=False
+    If Not src Is Nothing And Not wasOpen Then src.Close SaveChanges:=False
     On Error GoTo 0
-    EndMacro T & " (" & nBlocks & " well block(s), " & nRows & " daily rows, " & nAdded & " day(s) added)"
+    EndMacro T & " (" & nBlocks & " well table(s), " & nRows & " daily rows, " & nAdded & " day(s) added)"
     Exit Sub
 fail:
     RuntimeFail T
     Resume done
 End Sub
 
+' One row of the status file into the day array of its well. colArr = column of Date, Rate, IWHP, Choke.
+Private Sub MergeRow(ByRef srcArr As Variant, ByVal r As Long, ByRef colArr As Variant, ByVal unitIwhp As String, _
+                     ByVal idx As Long, ByVal nK As Long, ByRef dstArr As Variant, ByRef seen() As Integer, ByVal well As String, _
+                     ByRef nConf As Long, ByRef nText As Long, ByRef nHighCh As Long)
+    Dim k As Long, v As Variant, x As Double, good As Boolean
+    For k = 1 To nK                                        ' 1 = Rate, 2 = IWHP, 3 = Choke
+        If colArr(k) > 0 Then
+            v = srcArr(r, colArr(k))
+            good = ImportNum(v, x, IIf(k = 2, unitIwhp, ""))
+            If good Then good = (x >= IIf(k = 2, -14.7, 0))    ' a negative rate or choke is no measurement
+            If good Then
+                If k = 3 And x > 100 Then nHighCh = nHighCh + 1
+                If seen(idx, k) = 2 Then
+                    If dstArr(idx, k) <> x Then
+                        nConf = nConf + 1
+                        If nConf <= 50 Then
+                            LogLine well, "IMPORT", DateText(CLng(ThisWorkbook.Worksheets(SH_DM).Range("A5").Value2) + idx - 1) & " " & Choose(k, "Rate", "IWHP", "Choke"), x, _
+                                    "WARN: well and date repeated with a different value - later row kept (earlier value " & dstArr(idx, k) & ")"
+                        End If
+                    End If
+                End If
+                dstArr(idx, k) = x
+                seen(idx, k) = 2
+            Else
+                If IsError(v) Then
+                    nText = nText + 1
+                ElseIf Len(SafeStr(v)) > 0 Then
+                    nText = nText + 1
+                End If
+                If seen(idx, k) <> 2 Then
+                    dstArr(idx, k) = Empty
+                    seen(idx, k) = 1
+                End If
+            End If
+        End If
+    Next k
+End Sub
+
+' 05-Mar-2026 (built by hand: month names of Format$ follow the language of the PC)
+Private Function DateText(ByVal dn As Long) As String
+    DateText = Two(Day(CDate(dn))) & "-" & Mid$("JanFebMarAprMayJunJulAugSepOctNovDec", 3 * Month(CDate(dn)) - 2, 3) & "-" & Year(CDate(dn))
+End Function
+
 ' Day number of a status-file date (real date, date serial or date text); -1 if none.
-Private Function DateNum(ByVal d As Variant) As Long
+' ambiguous = True: text such as 05/03/2026, read as day/month/year.
+Private Function DateNum(ByVal d As Variant, ByRef ambiguous As Boolean) As Long
     DateNum = -1
+    ambiguous = False
     If IsError(d) Or IsEmpty(d) Or IsNull(d) Then Exit Function
     If VarType(d) = vbBoolean Then Exit Function
     If VarType(d) = vbDate Then
         DateNum = CLng(Int(CDbl(d)))
     ElseIf IsNum(d) Then
-        If d > 0 Then DateNum = CLng(Int(CDbl(d)))
-    ElseIf IsDate(d) Then
-        DateNum = CLng(Int(CDbl(CDate(d))))
+        If d > 0 And d < 200000 Then DateNum = CLng(Int(CDbl(d)))
+    ElseIf VarType(d) = vbString Then
+        DateNum = TextDate(CStr(d), ambiguous)
     End If
 End Function
 
-' Rate / IWHP cell -> number. Accepts numbers and plain numbers stored as text
-' ("5892", " 476.6 ", "-1.5E3"); not booleans, errors or text such as "5,892" / "n/a".
-Private Function ImportNum(ByVal v As Variant, ByRef x As Double) As Boolean
-    Dim s As String
+' "31/01/2026", "31.1.26", "2026-01-31 00:00", "31-Jan-2026", "Jan 31, 2026" -> day number; -1 if it is no date.
+Private Function TextDate(ByVal s As String, ByRef ambiguous As Boolean) As Long
+    Dim p(1 To 3) As String, n As Long, i As Long, ch As String, prev As String, y As Long, m As Long, dd As Long, k As Long, dt As Date
+    TextDate = -1
+    s = UCase$(Trim$(Replace(s, Chr$(160), " ")))
+    For i = 1 To Len(s)
+        ch = Mid$(s, i, 1)
+        If ch >= "0" And ch <= "9" Then
+            If prev <> "9" Then n = n + 1
+            If n > 3 Then Exit For                         ' a time follows the date
+            p(n) = p(n) & ch
+            prev = "9"
+        ElseIf ch >= "A" And ch <= "Z" Then
+            If n = 3 Then Exit For                         ' "T00:00" after an ISO date
+            If prev <> "A" Then n = n + 1
+            If n > 3 Then Exit For
+            p(n) = p(n) & ch
+            prev = "A"
+        ElseIf InStr(1, "/-., ", ch) > 0 Then
+            prev = ""
+        ElseIf ch = ":" And n >= 3 Then
+            Exit For
+        Else
+            Exit Function
+        End If
+    Next i
+    If n < 3 Then Exit Function
+    For i = 1 To 2                                         ' a month name is in place 1 or 2
+        If Len(p(i)) >= 3 And Left$(p(i), 1) >= "A" Then
+            k = InStr(1, "JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC", Left$(p(i), 3))
+            If k = 0 Or k Mod 3 <> 1 Then Exit Function
+            m = (k + 2) \ 3
+            p(i) = ""
+        End If
+    Next i
+    For i = 1 To 3
+        If Len(p(i)) > 4 Then Exit Function
+        If Len(p(i)) > 0 And Not IsNumText(p(i)) Then Exit Function
+    Next i
+    If m > 0 Then
+        dd = Val(p(1) & p(2))
+        y = Val(p(3))
+    ElseIf Len(p(1)) = 4 Then
+        y = Val(p(1))
+        m = Val(p(2))
+        dd = Val(p(3))
+    Else
+        dd = Val(p(1))
+        m = Val(p(2))
+        y = Val(p(3))
+        If m > 12 And dd <= 12 Then                        ' 03/25/2026 can only be month/day/year
+            k = m
+            m = dd
+            dd = k
+        ElseIf dd <= 12 And dd <> m Then
+            ambiguous = True
+        End If
+    End If
+    If y < 100 Then y = y + 2000
+    If y < 1990 Or y > 2200 Or m < 1 Or m > 12 Or dd < 1 Or dd > 31 Then Exit Function
+    dt = DateSerial(y, m, dd)
+    If Day(dt) <> dd Then Exit Function                    ' 31/02/2026
+    TextDate = CLng(Int(CDbl(dt)))
+End Function
+
+' Rate / IWHP / Choke cell -> number. Accepts numbers, numbers stored as text ("5892", " 476.6 ", "-1.5E3",
+' "6,123.4") and, for IWHP (unitIwhp = unit of the column), a unit in the cell ("512 psi", "600.5 psia").
+' IWHP comes back in psig. Not accepted: booleans, dates, errors, other text.
+Private Function ImportNum(ByVal v As Variant, ByRef x As Double, ByVal unitIwhp As String) As Boolean
+    Dim s As String, u As String
     If IsError(v) Or IsEmpty(v) Or IsNull(v) Then Exit Function
-    If VarType(v) = vbBoolean Then Exit Function
+    If VarType(v) = vbBoolean Or VarType(v) = vbDate Then Exit Function
+    u = unitIwhp
     If VarType(v) = vbString Then
-        s = Trim$(Replace(CStr(v), Chr$(160), " "))
+        s = LCase$(Trim$(Replace(CStr(v), Chr$(160), " ")))
+        If Len(unitIwhp) > 0 Then
+            If Right$(s, 4) = "psia" Or Right$(s, 4) = "psig" Then
+                u = Right$(s, 4)
+                s = Trim$(Left$(s, Len(s) - 4))
+            ElseIf Right$(s, 3) = "psi" Then
+                s = Trim$(Left$(s, Len(s) - 3))
+            End If
+        ElseIf Right$(s, 1) = "%" Then
+            s = Trim$(Left$(s, Len(s) - 1))
+        End If
+        s = NoThousands(s)
         If StrictNumText(s) Then
             x = Val(s)
             ImportNum = True
@@ -2544,6 +2846,26 @@ Private Function ImportNum(ByVal v As Variant, ByRef x As Double) As Boolean
         x = CDbl(v)
         ImportNum = True
     End If
+    If ImportNum And u = "psia" Then x = Round(x - 14.696, 3)
+End Function
+
+' "6,123.4" -> "6123.4"; anything that is not a clean thousands pattern comes back unchanged.
+Private Function NoThousands(ByVal s As String) As String
+    Dim p As Long, body As String, i As Long
+    NoThousands = s
+    If InStr(1, s, ",") = 0 Then Exit Function
+    p = InStr(1, s, ".")
+    If p = 0 Then body = s Else body = Left$(s, p - 1)
+    If InStr(1, Mid$(s, Len(body) + 1), ",") > 0 Then Exit Function
+    If Left$(body, 1) = "-" Or Left$(body, 1) = "+" Then body = Mid$(body, 2)
+    i = InStr(1, body, ",")
+    If i < 2 Or i > 4 Then Exit Function
+    Do While i <= Len(body)
+        If Mid$(body, i, 1) <> "," Or Len(body) < i + 3 Then Exit Function
+        If InStr(1, Mid$(body, i + 1, 3), ",") > 0 Then Exit Function
+        i = i + 4
+    Loop
+    NoThousands = Replace(s, ",", "")
 End Function
 
 ' [+-]digits[.digits][(e|E)[+-]digits], "." as decimal separator.
@@ -2577,10 +2899,12 @@ Private Sub Layout(ByRef dmL As Long, ByRef dmC As Long, ByRef plL As Long, ByRe
     Dim dm As Worksheet, pl As Worksheet
     Set dm = ThisWorkbook.Worksheets(SH_DM)
     Set pl = ThisWorkbook.Worksheets(SH_PLOT)
-    dmL = dm.Cells(dm.Rows.Count, 1).End(xlUp).Row
-    dmC = dm.Cells(4, dm.Columns.Count).End(xlToLeft).Column
-    plL = pl.Cells(pl.Rows.Count, 1).End(xlUp).Row
-    plC = pl.Cells(4, pl.Columns.Count).End(xlToLeft).Column
+    ShowAllRows dm
+    ShowAllRows pl
+    dmL = LastRow(dm, 1)
+    dmC = LastCol(dm, 4)
+    plL = LastRow(pl, 1)
+    plC = LastCol(pl, 4)
 End Sub
 
 ' Adds the days after the last Daily_Monitor date up to day number toDn, in
@@ -2649,15 +2973,48 @@ End Sub
 
 ' Column of the first cell of a well block, from the Daily_Monitor header array
 ' (row 1 of the array = sheet row 3 = well name, row 2 = sheet row 4 = "Rate").
+' The exact name first, then the same well written differently (WellKey).
 Private Function DmBlock(ByVal hdrArr As Variant, ByVal well As String) As Long
-    Dim c As Long
+    Dim c As Long, k As Long, key As String
     If Len(well) = 0 Then Exit Function
-    For c = 2 To UBound(hdrArr, 2)
-        If UCase$(SafeStr(hdrArr(1, c))) = UCase$(well) And SafeStr(hdrArr(2, c)) = "Rate" Then
-            DmBlock = c
-            Exit Function
-        End If
-    Next c
+    key = WellKey(well)
+    For k = 1 To 2
+        For c = 2 To UBound(hdrArr, 2)
+            If SafeStr(hdrArr(2, c)) = "Rate" And Len(SafeStr(hdrArr(1, c))) > 0 Then
+                If (k = 1 And UCase$(SafeStr(hdrArr(1, c))) = UCase$(well)) Or (k = 2 And WellKey(SafeStr(hdrArr(1, c))) = key) Then
+                    DmBlock = c
+                    Exit Function
+                End If
+            End If
+        Next c
+    Next k
+End Function
+
+' "RLIC-1", " rlic - 01 ", "RLIC1", "XX-1" -> "1"; "RLIC-015A" -> "15A"; another prefix stays: "ABC-1" -> "ABC1".
+' XX- is the placeholder prefix used when this workbook was built.
+Private Function WellKey(ByVal s As String) As String
+    Dim i As Long, ch As String, t As String, pre As String
+    s = UCase$(s)
+    For i = 1 To Len(s)
+        ch = Mid$(s, i, 1)
+        If (ch >= "0" And ch <= "9") Or (ch >= "A" And ch <= "Z") Then t = t & ch
+    Next i
+    i = 1
+    Do While i <= Len(t)
+        If Mid$(t, i, 1) >= "0" And Mid$(t, i, 1) <= "9" Then Exit Do
+        i = i + 1
+    Loop
+    pre = Left$(t, i - 1)
+    t = Mid$(t, i)
+    If Len(t) = 0 Then
+        WellKey = pre
+        Exit Function
+    End If
+    Do While Len(t) > 1 And Left$(t, 1) = "0" And Mid$(t, 2, 1) >= "0" And Mid$(t, 2, 1) <= "9"
+        t = Mid$(t, 2)
+    Loop
+    If pre = "RLIC" Or pre = "XX" Then pre = ""
+    WellKey = pre & t
 End Function
 
 '------------------------------------------------------------------------------
@@ -2713,5 +3070,5 @@ Public Sub InstallButtons()
             .MarginLeft = 12
         End With
     Next i
-    MsgBox "Buttons installed on the Control sheet (RLIC PROSPER link V7).", vbInformation
+    MsgBox "Buttons installed on the Control sheet (RLIC PROSPER link V9).", vbInformation
 End Sub

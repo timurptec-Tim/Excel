@@ -25,7 +25,7 @@ def col_letter(n):
     return s
 
 
-def res(): return keyed("Prosper_Results", 4, 5, 19, 17)
+def res(): return keyed("Prosper_Results", 4, 5, 19, 18)
 def cal(): return keyed("Calibration", 5, 6, 20, 31)
 def wel(): return keyed("Wells", 5, 6, 20, 31)
 
@@ -82,7 +82,7 @@ def saved(well): return call("TestSupport", "TS_Load", FILES + "/" + well + ".Ou
 
 
 def mock_rate(pi, pres, whp, tvd, k=9e-7):
-    ph = 63.9227 / 144 * tvd
+    ph = 63.8252 / 144 * tvd
     a = whp + ph - pres
     return 0 if a <= 0 else (math.sqrt(1 + 4 * pi * pi * k * a) - 1) / (2 * pi * k)
 
@@ -107,7 +107,7 @@ def check(name, cond, info=""):
 WORK = os.path.dirname(FILES)
 BACKUP = os.path.join(WORK, "backup")
 K = 9e-7
-def ph(tvd): return 63.9227 / 144 * tvd
+def ph(tvd): return 63.8252 / 144 * tvd
 WATER = [w for w in wells if w not in ("XX-3", "XX-4")]
 D0 = dt.date(2023, 10, 15)                       # first Daily_Monitor date (row 5)
 def dmrow(d): return 5 + (d - D0).days

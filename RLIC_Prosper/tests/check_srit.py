@@ -4,6 +4,7 @@ Truth is known: every well has its own II history and reservoir pressure drift. 
 """
 import sys, math, random, shutil, subprocess, os, datetime as dt, statistics as st
 import openpyxl
+from water import rho
 
 SRC, OUT = sys.argv[1:3]
 random.seed(11)
@@ -20,10 +21,10 @@ WEL, CAL = keyed(val["Wells"], 5, 6, 20), keyed(val["Calibration"], 5, 6, 20)
 water = [w for w in WEL if "WATER" in WEL[w]["TYPE"]]
 
 
-def head(X): s = X["SAL_PPM"] / 1e4; return 62.368 + .438603 * s + .00160074 * s * s
+def ph(X, whp, t): return rho(X, whp, t) / 144 * X["TVD_PERF"]             # head of a step at its own temperature and IWHP
 def fric(q, X):
-    d, rho = X["TBG_ID"], head(X); v = q * 5.615 / 86400 / (math.pi / 4 * (d / 12) ** 2); re_ = 1488 * rho * v * (d / 12) / X["MU_W"]
-    return X["FRIC_MULT"] * .25 / math.log10(X["TBG_ROUGH"] / (3.7 * d) + 5.74 / re_ ** .9) ** 2 * (X["MD_PERF"] / (d / 12)) * rho * v * v / (2 * 32.174) / 144
+    d, dens = X["TBG_ID"], rho(X, CAL[X["WELL"]]["TEST_WHP"]); v = q * 5.615 / 86400 / (math.pi / 4 * (d / 12) ** 2); re_ = 1488 * dens * v * (d / 12) / X["MU_W"]
+    return X["FRIC_MULT"] * .25 / math.log10(X["TBG_ROUGH"] / (3.7 * d) + 5.74 / re_ ** .9) ** 2 * (X["MD_PERF"] / (d / 12)) * dens * v * v / (2 * 32.174) / 144
 
 
 def fit(P):
@@ -44,9 +45,9 @@ for i, w in enumerate(water):
         for k in range(5 if t % 7 else 4):
             q = 3000 + 1500 * k + random.randint(-90, 90); dp = q / II
             if frac and k == 4: dp -= 60
-            whp = Pr + dp - head(X) / 144 * X["TVD_PERF"] + fric(q, X) + random.gauss(0, 3)
-            gauge = whp + head(X) / 144 * X["TVD_PERF"] - fric(q, X) + random.gauss(4, 1) if t % 5 == 2 else None
-            rows.append([w, day, k + 1, q, round(whp, 1), 90, round(gauge, 1) if gauge else None, "N" if (t % 9 == 4 and k == 1) else ("Y" if t % 2 else None), None])
+            tw = random.choice((70, 80, 90, 100, 115, None)); bh = Pr + dp; whp = bh - ph(X, 500, tw) + fric(q, X); whp = bh - ph(X, whp, tw) + fric(q, X) + random.gauss(0, 3)
+            gauge = whp + ph(X, whp, tw) - fric(q, X) + random.gauss(4, 1) if t % 5 == 2 else None
+            rows.append([w, day, k + 1, q, round(whp, 1), tw, round(gauge, 1) if gauge else None, "N" if (t % 9 == 4 and k == 1) else ("Y" if t % 2 else None), None])
 random.shuffle(rows)
 rows.insert(40, ["XX-1", dt.datetime(2030, 1, 1), 1, None, 300, 90, None, "Y", None])        # incomplete row: must be reported, not used
 ws = wb["SRIT_Data"]
@@ -73,7 +74,7 @@ def table(ws, key, width):
 E, flag = {}, {}
 for idx, (w, d, k, q, p, _t, g, use, _n) in enumerate(rows):
     if q is None: continue
-    E.setdefault((w, d), []).append((q, g if g is not None else p + head(WEL[w]) / 144 * WEL[w]["TVD_PERF"] - fric(q, WEL[w]), p, use != "N", idx, g))
+    E.setdefault((w, d), []).append((q, g if g is not None else p + ph(WEL[w], p, _t) - fric(q, WEL[w]), p, use != "N", idx, g))
 R = {}
 for key, S in E.items():
     S.sort(); used = [s for s in S if s[3]]; brk = None
@@ -84,11 +85,12 @@ for key, S in E.items():
     good = len(on) >= 3 and b > 0
     R[key] = dict(n=len(used), nfit=len(on), II=1 / b if good else None, P=a if good else None, s=s if good else None, pm=T95[len(on) - 2] * e[0] if good else None,
                   ipm=T95[len(on) - 2] * e[1] / b ** 2 if good else None, brk=brk, last=on[-1], nxt=used[brk] if brk else None, qmax=used[-1][0])
+    dF = fric(on[-1][0], WEL[key[0]]) - fric(on[0][0], WEL[key[0]]); R[key]["fs"] = dF / (dF + b * (on[-1][0] - on[0][0])) if len(on) > 1 and all(x[5] is None for x in used) else None      # no matter when a gauge gives the BHP
     for x in S: flag[x[4]] = "not used" if not x[3] else "above fracture" if brk and x[0] >= used[brk][0] else "fit"
-sd = table(v["SRIT_Data"], "SD_WELL", 48)
+sd = table(v["SRIT_Data"], "SD_WELL", 49)
 for i, r in enumerate(rows):
     near(f"step {i} status", sd[i]["SD_STATUS"], flag.get(i, "CHECK ROW"))
-ST = [r for r in table(v["SRIT_Analysis"], "ST_WELL", 37) if r["ST_WELL"] and isinstance(r["ST_NO"], (int, float))]
+ST = [r for r in table(v["SRIT_Analysis"], "ST_WELL", 38) if r["ST_WELL"] and isinstance(r["ST_NO"], (int, float))]
 near("number of tests", len([r for r in ST if r["ST_N"]]), len(R))
 for r in ST:
     key = (r["ST_WELL"], r["ST_DATE"])
@@ -96,7 +98,7 @@ for r in ST:
     e = R[key]; X = WEL[key[0]]
     for a, b in (("ST_N", "n"), ("ST_NFIT", "nfit"), ("ST_II", "II"), ("ST_PRES", "P"), ("ST_QMAX", "qmax")): near(f"{key} {a}", r[a], e[b])
     for a, b in (("ST_IIPM", "ipm"), ("ST_PRPM", "pm"), ("ST_MISS", "s")): near(f"{key} {a}", r[a], e[b], 2e-4, 2e-3)
-    near(f"{key} result", r["ST_RESULT"], "TOO FEW STEPS" if e["nfit"] < 3 else "GOOD" if e["pm"] <= 50 else "WEAK")
+    near(f"{key} friction part", r["ST_FS"], e["fs"], 1e-4); near(f"{key} result", r["ST_RESULT"], "TOO FEW STEPS" if e["nfit"] < 3 else "MOSTLY FRICTION" if (e["fs"] or 0) > .5 else "GOOD" if e["pm"] <= 50 else "WEAK")
     near(f"{key} opened above", r["ST_FLO"], e["last"][1] if e["brk"] else None); near(f"{key} opened below", r["ST_FHI"], e["nxt"][1] if e["brk"] else None)
     near(f"{key} IWHP", r["ST_FWHP"], e["last"][2]); near(f"{key} gradient", r["ST_FGR"], (e["last"][1] + 14.7) / X["TVD_PERF"])
 tr = v["SRIT_Trend"]; top = next(c.row for c in tr["A"] if c.value == "Trend by well") + 2; summ = {r[0]: r for r in tr.iter_rows(min_row=top + 1, max_row=top + 13, values_only=True)}
@@ -113,12 +115,12 @@ for w in water:
     near(f"trend {w} P", (round(g[13], 2), round(g[14], 2)), (round(H[0][1]["P"], 2), round(H[-1][1]["P"], 2)))
     L, pv = H[-1], H[-2]; near(f"well {w} latest", (bw[w][1], bw[w][2]), (m, L[0])); near(f"well {w} II", bw[w][4], L[1]["II"]); near(f"well {w} before", bw[w][8], pv[1]["II"])
     near(f"well {w} clear change", bw[w][10], "YES" if abs(L[1]["II"] - pv[1]["II"]) > math.hypot(L[1]["ipm"], pv[1]["ipm"]) else "no")
-    near(f"well {w} advice", bw[w][18].split(" (now")[0], "Weak test: do not change inputs on this alone" if L[1]["pm"] > 50 else "Reservoir pressure agrees with Wells!PRES" if abs(L[1]["P"] - WEL[w]["PRES"]) <= L[1]["pm"] else f"Set Wells!PRES to {int(L[1]['P'] + .5)}")
+    near(f"well {w} advice", bw[w][18].split(" (now")[0], "Weak test: do not change inputs on this alone" if L[1]["pm"] > 50 else "Reservoir pressure agrees with Wells!PRES" if abs(L[1]["P"] - WEL[w]["PRES"]) <= L[1]["pm"] else f"Set Wells!PRES to {int(L[1]['P'] + .5):,}")
 sel = list(tr.iter_rows(min_row=7, max_row=36, max_col=10, values_only=True)); H = sorted((d, R[a, d]) for a, d in R if a == "XX-15A" and R[a, d]["II"])
 for i, (d, e) in enumerate(H): near(f"selected {i}", (sel[i][0], round(sel[i][2], 4), round(sel[i][6], 2)), (d, round(e["II"], 4), round(e["P"], 2)))
 near("selected ends", sel[len(H)][0], None)
 # tables only: the chart helper columns and rows hold #N/A on purpose (no point)
-area = (("SRIT_Data", 48, 9999), ("SRIT_Analysis", 37, 9999), ("SRIT_Trend", 21, top + 14))
+area = (("SRIT_Data", 49, 9999), ("SRIT_Analysis", 37, 9999), ("SRIT_Trend", 21, top + 14))
 err = [(nm, c.coordinate) for nm, mc, mr in area for r in v[nm].iter_rows(max_col=mc, max_row=min(mr, v[nm].max_row)) for c in r if isinstance(c.value, str) and c.value[:2] in ("#D", "#V", "#R", "#N")]
 near("formula errors", err[:3], [])
 tI = [R[k]["II"] / truth[k][0] - 1 for k in R if R[k]["II"]]; tP = [R[k]["P"] - truth[k][1] for k in R if R[k]["II"] and not any(x[5] for x in E[k])]

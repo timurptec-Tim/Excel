@@ -4,6 +4,7 @@ The physics is solved independently (bisection with the friction factor updated 
 """
 import sys, math, datetime as dt, statistics as st
 import openpyxl
+from water import rho as density
 
 wb = openpyxl.load_workbook(sys.argv[1], data_only=True)
 bad, n = [], 0
@@ -38,7 +39,7 @@ water = [w for w in WEL if "WATER" in WEL[w]["TYPE"]]
 
 
 def head(X):
-    s = X["SAL_PPM"] / 1e4; rho = 62.368 + .438603 * s + .00160074 * s * s
+    rho = density(X, X["P0"], tvd=X["TVD0"])                            # mean pressure of the calibration point
     return rho, rho / 144 * X["TVD_PERF"]
 
 
@@ -67,6 +68,7 @@ def ok_days(w, a, b): return [r for r in DAY[w] if a <= r[0] <= b and r[4] == "O
 
 
 test = {w: [st.mean(x) for x in zip(*[(r[1], r[2]) for r in ok_days(w, WEL[w]["CAL_START"], WEL[w]["CAL_END"])])] for w in WEL}
+for w in WEL: WEL[w]["P0"], WEL[w]["TVD0"] = test[w][1], WEL[w]["TVD_PERF"]
 # ---------------------------------------------------------------- Well_Summary
 su = wb["Well_Summary"]; total = sum(test[w][0] for w in water)
 for r, w in enumerate(WEL, 5):
@@ -78,7 +80,7 @@ for r, w in enumerate(WEL, 5):
     near(f"sum {w} days", v[9:16], [q.count("OK"), q.count("SHUT-IN") + q.count("INACTIVE (CHOKE)"), miss, q.count("RATE OUTLIER") + q.count("WHP OUTLIER"),
                                    q.count("PRESSURE MISSING") + q.count("PRESSURE REJECTED"), q.count("CHECK CHOKE"), len(q)])
     near(f"sum {w} days add up", sum(v[9:15]), v[15])
-    near(f"sum {w} last day", v[16], max(x[0] for x in DAY[w] if (x[1] or 0) > 0)); near(f"sum {w} volume", v[17], sum(x[1] for x in DAY[w] if x[4] == "OK"))
+    near(f"sum {w} last day", v[16], max(x[0] for x in DAY[w] if (x[1] or 0) > 0)); near(f"sum {w} volume", v[17], sum(x[1] for x in DAY[w] if (x[1] or 0) > 0))
 near("sum total rate", su["E20"].value, total); near("sum share", su["G20"].value, 1.0)
 near("sum systems", sum(su.cell(r, 5).value for r in range(24, 40) if su.cell(r, 3).value == "WATER INJECTOR"), total)
 # ---------------------------------------------------------------- Comparison
@@ -103,9 +105,9 @@ for r, w in enumerate(water, top + 1):
         d = ok_days(w, a, a.replace(year=a.year + 1) - dt.timedelta(1))
         e = (st.mean(x[1] for x in d), st.mean(x[2] for x in d)) if len(d) >= low else (None, None)
         near(f"year {w} {k} q", v[1 + k], e[0]); near(f"year {w} {k} p", v[5 + k], e[1])
-        near(f"year {w} {k} II", v[9 + k], ii(*e, WEL[w]) if e[0] else None, 2e-4)
+        near(f"year {w} {k} II", v[9 + k], ii(*e, WEL[w]) if e[0] else None, 6e-4)      # head at the calibration IWHP, not at that of the year
         if e[0]: got.append(ii(*e, WEL[w]))
-    near(f"year {w} change", v[13], got[-1] / got[0] - 1, abs_=2e-4)
+    near(f"year {w} change", v[13], got[-1] / got[0] - 1, abs_=8e-4)
 top = next(c.row for c in cp["A"] if str(c.value).startswith("Limit for"))
 for r, w in enumerate(water, top + 1):
     v = [c.value for c in cp[r]]; d = [x for x in DAY[w] if x[4] == "OK"]; T = test[w][0]; i = ii(*test[w], WEL[w]); K = fric(T, WEL[w]) / T ** 2
@@ -134,7 +136,7 @@ for r, w in enumerate(water, top + 2):
     near(f"inp {w} max Pres", v[3], base and test[w][1] + head(WEL[w])[1] - fric(test[w][0], WEL[w]))
     for k, key in enumerate(KEY):
         for j, sg in enumerate((-1, 1)):
-            X = dict(WEL[w]); X[key] = X[key] * size[k] ** sg if key == "TBG_ROUGH" else X[key] + sg * size[k]
+            X = dict(WEL[w]); X[key] = X[key] * size[k] ** sg if key == "TBG_ROUGH" else max(0, X[key] + sg * size[k]) if key == "SAL_PPM" else X[key] + sg * size[k]
             i = ii(*test[w], X); e = i / base - 1 if i else "impossible"; eff[w].append(e)
             near(f"inp {w} {key} {sg:+d}", v[4 + 2 * k + j], e, abs_=1e-6)
     mag = [max(abs(x) if x != "impossible" else 99 for x in eff[w][2 * k:2 * k + 2]) for k in range(6)]

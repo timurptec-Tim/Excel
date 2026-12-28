@@ -10,7 +10,7 @@ decl = lambda t: [m.lower() for d in re.findall(r"(?:^|:)\s*(?:Dim|Private|Publi
 glob = set(decl("\n".join(L[:next(i for i, l in enumerate(L) if re.match(r"(Private|Public) (Sub|Function)", l))]))) | {m.lower() for m in re.findall(r"^(?:Private|Public) (?:Sub|Function) (\w+)", txt, re.M)}
 kw = set("""if then else elseif end for each in next to step do loop while until exit sub function dim as long double string boolean variant object integer collection worksheet workbook date new set nothing true false
 empty null and or not mod is call with select case goto on error resume byval byref optional const redim preserve private public err raise number description me now abs int val len left right mid trim str cstr clng cdbl
-cdate instr ucase lcase replace split ubound lbound array iif format chr asc ascw rgb isempty isnull iserror isdate isnumeric vartype year month day hour minute second dir filecopy filedatetime getattr mkdir doevents
+cdate instr ucase lcase replace split ubound lbound array iif format chr asc ascw rgb isempty isnull iserror isdate isnumeric dateserial round xlcalculationautomatic vartype year month day hour minute second dir filecopy filedatetime getattr mkdir doevents
 createobject msgbox application thisworkbook workbooks choose vbstring vbdate vbboolean vbdirectory vbobjecterror vbinformation vbexclamation xlup xltoleft xlcalculationmanual""".split())
 n, bad = 0, []
 for m in re.finditer(r"^(?:Private|Public) (?:Sub|Function) (\w+)\((.*?)\)(?: As \w+)?\n(.*?)^End (?:Sub|Function)", txt, re.M | re.S):

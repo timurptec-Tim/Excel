@@ -4,6 +4,7 @@ Every limit governs at least one well. The physics is solved by bisection with t
 """
 import sys, math, os, subprocess, statistics as st, datetime as dt
 import openpyxl
+from water import rho as density
 
 SRC, OUT = sys.argv[1:3]
 wb = openpyxl.load_workbook(SRC)
@@ -18,10 +19,13 @@ def keyed(ws, key, width):
 ks = [c.value for c in val["Wells"][5]]
 WEL = {r[1]: dict(zip(ks, r)) for r in val["Wells"].iter_rows(min_row=6, max_row=20, values_only=True)}
 WROW = {r[1].value: r[0].row for r in val["Wells"].iter_rows(min_row=6, max_row=20)}
+_ck = [c.value for c in val["Calibration"][5]]
+for q in val["Calibration"].iter_rows(min_row=6, max_row=20, values_only=True): WEL[q[0]]["P0"] = q[_ck.index("TEST_WHP")]
 water, gas = [w for w in WEL if "WATER" in WEL[w]["TYPE"]], [w for w in WEL if "GAS" in WEL[w]["TYPE"]]
 
 
-def rho(X): s = X["SAL_PPM"] / 1e4; return 62.368 + .438603 * s + .00160074 * s * s
+def rho(X): return density(X, X["P0"])                                      # at the calibration point
+def ph(X, whp, t): return density(X, whp, t) / 144 * X["TVD_PERF"]           # a step at its own temperature
 def head(X): return rho(X) / 144 * X["TVD_PERF"]
 def fric(q, X):
     if q <= 0: return 0.0
@@ -59,13 +63,14 @@ for w, L in TESTS.items():
         P = []
         for k in range(5):
             q = 3000 + 1500 * k; b = 1800 + q / i + jit[(k + t) % 5] - (drop if k == 4 else 0); day = dt.datetime(2019 + t, 3, 1)
-            for c, v in enumerate((w, day, k + 1, q, round(b - head(WEL[w]) + fric(q, WEL[w]), 3), 90)): sd.cell(r, c + 1).value = v
-            r += 1; P.append((q, round(b - head(WEL[w]) + fric(q, WEL[w]), 3) + head(WEL[w]) - fric(q, WEL[w])))
+            whp = round(b - ph(WEL[w], b - 1700, 90) + fric(q, WEL[w]), 3)
+            for c, v in enumerate((w, day, k + 1, q, whp, 90)): sd.cell(r, c + 1).value = v
+            r += 1; P.append((q, whp + ph(WEL[w], whp, 90) - fric(q, WEL[w])))
         on = P[:4] if drop else P; n = len(on); mq, mp = st.mean(q for q, _ in on), st.mean(p for _, p in on); sxx = sum((q - mq) ** 2 for q, _ in on)
         b1 = sum((q - mq) * (p - mp) for q, p in on) / sxx; s = math.sqrt(sum((p - mp - b1 * (q - mq)) ** 2 for q, p in on) / (n - 2))
         T.setdefault(w, []).append((day, 1 / b1, {3: 3.18245, 2: 4.30265}[n - 2] * s / math.sqrt(sxx) / b1 ** 2, on[-1][1] if drop else None))
 # pressure spikes on three days outside the calibration window (outlier days: they must still count)
-dm = wb["Daily_Monitor"]; h3 = {c.value: c.column for c in dm[3] if c.value}
+dm = wb["Daily_Monitor"]; h3 = {c.value: c.column for c in openpyxl.load_workbook(SRC, data_only=True)["Daily_Monitor"][3] if c.value}
 SPIKE = [("XX-19A", 100, 905.0, 7000), ("XX-19A", 200, 930.0, 7000), ("XX-19A", 210, 980.0, 0), ("XX-1", 300, 620.0, 9000), ("XX-3", 50, 1300.0, 24)]
 for w, row, p, q in SPIKE: dm.cell(row, h3[w]).value, dm.cell(row, h3[w] + 1).value = q, p
 wb["Control"]["C18"] = "XX-17"

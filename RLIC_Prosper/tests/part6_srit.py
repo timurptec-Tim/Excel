@@ -8,15 +8,15 @@ def tab(sheet, key, width):
     return [dict(zip(a[k], r)) for r in a[k + 1:] if r[0] != ""]
 
 
-def steps(n): return sorted((r for r in tab("SRIT_Data", "SD_WELL", 48) if r["SD_TEST"] == n), key=lambda r: r["SD_RATE"])
-def tests(): return {int(r["ST_NO"]): r for r in tab("SRIT_Analysis", "ST_WELL", 37) if isinstance(r["ST_NO"], float)}
+def steps(n): return sorted((r for r in tab("SRIT_Data", "SD_WELL", 49) if r["SD_TEST"] == n), key=lambda r: r["SD_RATE"])
+def tests(): return {int(r["ST_NO"]): r for r in tab("SRIT_Analysis", "ST_WELL", 38) if isinstance(r["ST_NO"], float)}
 def near(a, b, tol=1e-6): return isinstance(a, float) and abs(a - b) <= tol * max(1, abs(b))
 def step_row(i): return 6 + i
 
 
 set_all("RUN", "Y", only=("XX-1", "XX-2", "XX-3"))
 t = tests()
-check("srit: example tests are marked EXAMPLE and give a result", len(t) == 2 and all(x["ST_DATA"] == "EXAMPLE" and x["ST_RESULT"] == "GOOD" for x in t.values()) and near(t[1]["ST_PRES"], 1778.23, 1e-4) and near(t[1]["ST_II"], 18.469, 1e-3), t[1])
+check("srit: example tests are marked EXAMPLE and give a result", len(t) == 2 and all(x["ST_DATA"] == "EXAMPLE" and x["ST_RESULT"] == "GOOD" for x in t.values()) and near(t[1]["ST_PRES"], 1774.54, 1e-4) and near(t[1]["ST_II"], 18.435, 1e-3), t[1])
 check("srit: the made-up example opens a fracture at its last step", [x["SD_STATUS"] for x in steps(2)] == ["fit"] * 4 + ["above fracture"] and t[2]["ST_FLO"] < t[2]["ST_FHI"])
 check("srit: advice never uses example data", rows("SRIT_Analysis", "D27:D27")[0][0] == "EXAMPLE" and "Example data" in rows("SRIT_Analysis", "S27:S27")[0][0])
 run("CalibratePI"); pi = res()["XX-1"]["CAL_PI"]

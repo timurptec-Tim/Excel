@@ -10,7 +10,7 @@ def tab(sheet, key, width, maxr=80):
 
 def fr(): return {r["FM_WELL"]: r for r in tab("Friction_Match", "FM_WELL", 35, 26)[0]}
 def warn(): return {r["EW_WELL"]: r for r in tab("Early_Warning", "EW_WELL", 29, 28)[0]}
-def steps(w, d): return [r for r in tab("SRIT_Data", "SD_WELL", 48)[0] if r["SD_WELL"] == w and r["SD_DATE"] == d]
+def steps(w, d): return [r for r in tab("SRIT_Data", "SD_WELL", 49)[0] if r["SD_WELL"] == w and r["SD_DATE"] == d]
 def near(a, b, tol=1e-6): return isinstance(a, float) and abs(a - b) <= tol * max(1, abs(b))
 def fk(e): c = 5.74 / 300000 ** .9; return K * (math.log(.0006 / 14.6446 + c) / math.log(e / 14.6446 + c)) ** 2       # friction coefficient of the mock at a roughness
 def tag(d, k): return cell("Prosper_Map", f"G{map_row(d, k)}")
@@ -23,14 +23,14 @@ check("friction: example data -> NO GAUGE DATA everywhere", all(x["FM_STATUS"] =
 run("RunFriction")
 check("friction: nothing to run -> a warning, nothing calculated", any("nothing to run" in str(x[5]) for x in logrows()) and all(x["FM_RUN"] == "" for x in fr().values()))
 # two tests on XX-1 (friction 1.3 x calculated) and one on XX-2 (0.5 x); reservoir pressure of the tests BELOW Wells!PRES on purpose
-c = tab("SRIT_Data", "SD_WELL", 48)[1]; X1 = cal(); r = 6
+c = tab("SRIT_Data", "SD_WELL", 49)[1]; X1 = cal(); r = 6
 S("SRIT_Data").getCellRangeByName("A6:J30").clearContents(1 + 2 + 4); doc.calculateAll()
 for w, day, F in (("XX-1", 45700.0, 1.3), ("XX-1", 46000.0, 1.3), ("XX-2", 46000.0, .5)):
     for i, q in enumerate((3000, 4500, 6000, 7500, 9000)):
         for k, v in (("SD_WELL", w), ("SD_DATE", day), ("SD_STEP", i + 1), ("SD_RATE", q), ("SD_WHP", 100 + q / 25), ("SD_WHT", 90 + i)): setc("SRIT_Data", f"{c[k]}{r}", v)
         r += 1
 doc.calculateAll()
-for x in tab("SRIT_Data", "SD_WELL", 48)[0]:
+for x in tab("SRIT_Data", "SD_WELL", 49)[0]:
     setc("SRIT_Data", f"{c['SD_BHP']}{x['ROW']}", x["SD_WHP"] + X1[x["SD_WELL"]]["PH"] - (1.3 if x["SD_WELL"] == "XX-1" else .5) * x["SD_DPF"] + (1, -1, 0, -1, 1)[int(x["SD_STEP"]) - 1])
 doc.calculateAll(); doc.calculateAll(); t = fr()
 check("friction: ratios found in Excel", abs(t["XX-1"]["FM_F"] - 1.3) < .05 and t["XX-1"]["FM_STATUS"] == "CHANGE" and t["XX-2"]["FM_STATUS"] == "CHECK DATA" and t["XX-2"]["FM_E1"] == "none", [(x["FM_STATUS"], x["FM_F"], x["FM_E1"]) for x in (t["XX-1"], t["XX-2"])])

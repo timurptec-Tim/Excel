@@ -10,9 +10,9 @@ want = sys.argv[4:]
 parts = sorted(f[:-3] for f in os.listdir(HERE) if re.match(r"part\d+_.*\.py$", f) and (not want or f[:-3] in want))
 os.makedirs(WORK, exist_ok=True)
 t0, jobs = time.time(), []
-for i, p in enumerate(parts):
+for p in parts:                                  # port = part number, so groups of parts can run side by side
     log = open(os.path.join(WORK, p + ".log"), "w")
-    env = dict(os.environ, RLIC_TEST_PORT=str(2101 + i), PYTHONUNBUFFERED="1")
+    env = dict(os.environ, RLIC_TEST_PORT=str(2100 + int(re.match(r"part(\d+)", p).group(1))), PYTHONUNBUFFERED="1")
     jobs.append((p, log, subprocess.Popen([sys.executable, os.path.join(HERE, "run_harness.py"), WB, BAS, os.path.join(WORK, p),
                                            os.path.join(HERE, p + ".py")], stdout=log, stderr=subprocess.STDOUT, env=env)))
 passed, bad = 0, []
