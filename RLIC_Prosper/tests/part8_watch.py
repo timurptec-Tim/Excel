@@ -72,7 +72,7 @@ for i in range(75):
     v = cell("Daily_Monitor", f"{q_}{R0 - i}")
     if isinstance(v, float): setc("Daily_Monitor", f"{q_}{R0 - i}", v * .62)
 doc.calculateAll(); doc.calculateAll(); x = warn(); ok_days = sum(r_[0] == "OK" for r_ in rows("Daily_Monitor", f"{qc}{R0 - 29}:{qc}{R0}"))
-check("warning: 38 % lost -> ALARM although the QC drops nearly every day", x["XX-12"]["EW_STATUS"] == "ALARM" and x["XX-12"]["EW_CH"] < -.3 and x["XX-12"]["EW_DAYS"] >= 25 and ok_days < 10, (x["XX-12"]["EW_STATUS"], x["XX-12"]["EW_CH"], ok_days))
+check("warning: 38 % lost -> ALARM although the daily QC accepts the lower rate as the new normal", x["XX-12"]["EW_STATUS"] == "ALARM" and x["XX-12"]["EW_CH"] < -.3 and x["XX-12"]["EW_DAYS"] >= 25 and ok_days >= 25, (x["XX-12"]["EW_STATUS"], x["XX-12"]["EW_CH"], ok_days))
 check("warning: the other wells do not change", all(x[w]["EW_STATUS"] == e[w]["EW_STATUS"] and near(x[w]["EW_CH"], e[w]["EW_CH"]) for w in WATER if w not in ("XX-12", "XX-1")))
 setc("Early_Warning", "C5", end - 80); doc.calculateAll()
 check("warning: an older last day shows what was known then", warn()["XX-12"]["EW_STATUS"] not in ("ALARM", "WATCH"), warn()["XX-12"]["EW_STATUS"])

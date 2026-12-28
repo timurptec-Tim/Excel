@@ -98,7 +98,7 @@ for r in ST:
     e = R[key]; X = WEL[key[0]]
     for a, b in (("ST_N", "n"), ("ST_NFIT", "nfit"), ("ST_II", "II"), ("ST_PRES", "P"), ("ST_QMAX", "qmax")): near(f"{key} {a}", r[a], e[b])
     for a, b in (("ST_IIPM", "ipm"), ("ST_PRPM", "pm"), ("ST_MISS", "s")): near(f"{key} {a}", r[a], e[b], 2e-4, 2e-3)
-    near(f"{key} friction part", r["ST_FS"], e["fs"], 1e-4); near(f"{key} result", r["ST_RESULT"], "TOO FEW STEPS" if e["nfit"] < 3 else "MOSTLY FRICTION" if (e["fs"] or 0) > .5 else "GOOD" if e["pm"] <= 50 else "WEAK")
+    near(f"{key} friction part", r["ST_FS"], e["fs"], 1e-4); near(f"{key} result", r["ST_RESULT"], "TOO FEW STEPS" if e["nfit"] < 3 else "MOSTLY FRICTION" if (e["fs"] or 0) > .5 else "GOOD" if e["pm"] <= 50 and e["ipm"] <= .5 * e["II"] else "WEAK")
     near(f"{key} opened above", r["ST_FLO"], e["last"][1] if e["brk"] else None); near(f"{key} opened below", r["ST_FHI"], e["nxt"][1] if e["brk"] else None)
     near(f"{key} IWHP", r["ST_FWHP"], e["last"][2]); near(f"{key} gradient", r["ST_FGR"], (e["last"][1] + 14.7) / X["TVD_PERF"])
 tr = v["SRIT_Trend"]; top = next(c.row for c in tr["A"] if c.value == "Trend by well") + 2; summ = {r[0]: r for r in tr.iter_rows(min_row=top + 1, max_row=top + 13, values_only=True)}

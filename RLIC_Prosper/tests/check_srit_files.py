@@ -80,7 +80,7 @@ for path in FILES:
         exp = "MOSTLY FRICTION" if (fs or 0) > part else "NOT POSSIBLE" if g.slope <= 0 else None
         if g.slope <= 0: near(f"{w} {i} result", (t["ST_RESULT"], t["ST_II"] or None, t["ST_OKD"]), (exp, None, 0)); continue
         near(f"{w} {i} II", t["ST_II"], 1 / g.slope, 2e-4); near(f"{w} {i} reservoir pressure", t["ST_PRES"], g.intercept, abs_=.03); pm = T95[n - 2] * s * math.sqrt(1 / n + mx * mx / sxx); near(f"{w} {i} +-", t["ST_PRPM"], pm, 2e-3, .05)
-        near(f"{w} {i} II +-", t["ST_IIPM"], T95[n - 2] * s / math.sqrt(sxx) / g.slope ** 2, 2e-3, .005); near(f"{w} {i} result", t["ST_RESULT"], exp or ("GOOD" if pm <= good else "WEAK")); near(f"{w} {i} counts", t["ST_OKD"] > 0, exp is None); near(f"{w} {i} highest rate", t["ST_QMAX"], max(z[0] for z in L))
+        near(f"{w} {i} II +-", t["ST_IIPM"], T95[n - 2] * s / math.sqrt(sxx) / g.slope ** 2, 2e-3, .005); near(f"{w} {i} result", t["ST_RESULT"], exp or ("GOOD" if pm <= good and T95[n - 2] * s / math.sqrt(sxx) / g.slope <= .5 else "WEAK")); near(f"{w} {i} counts", t["ST_OKD"] > 0, exp is None); near(f"{w} {i} highest rate", t["ST_QMAX"], max(z[0] for z in L))
     for r in A[26:39]:                                                           # by well: the latest test that has an II
         L = [t for t in T.values() if t["ST_WELL"] == r[0] and t["ST_RESULT"] in ("GOOD", "WEAK")]; typed = [t for t in T.values() if t["ST_WELL"] == r[0]]
         near(f"{r[0]} usable tests", r[1], len(L))

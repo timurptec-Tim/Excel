@@ -70,7 +70,7 @@ check("srit: still nothing saved", backups() == [])
 S("SRIT_Data").getCellRangeByName("A6:I30").clearContents(1 + 2 + 4); doc.calculateAll(); doc.calculateAll()
 check("srit: cleared data -> no tests, no errors", tests() == {} and all(r[3] == "NO TEST" for r in rows("SRIT_Analysis", "A27:D39")) and errors_in("SRIT_Data", "A1:AF200") == "" and errors_in("SRIT_Analysis", "A1:AK200") == ""
       and errors_in("SRIT_Trend", "A1:U60") == "", (errors_in("SRIT_Analysis", "A1:AK200")[:150], errors_in("SRIT_Trend", "A1:U60")[:150], len(tests())))
-run("RunSRIT")
-check("srit: nothing to run -> no error", "no errors" in cell("Control", "C23"), cell("Control", "C23"))
+n0 = len(logrows()); run("RunSRIT")
+check("srit: nothing to run -> no error, one warning that says so", "0 error(s) and 1 warning(s)" in cell("Control", "C23") and any("no usable step-rate test" in str(x[5]) for x in logrows()[n0:]), cell("Control", "C23"))
 
 finish_part()

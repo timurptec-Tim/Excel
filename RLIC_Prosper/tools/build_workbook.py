@@ -412,8 +412,8 @@ controls = [
     (27, "Choke above which a day with rate > 0 is ACTIVE (%)", 5, "RLIC rule: rate > 0 and choke > this value = active injection day.", False),
     (28, "IWHP limit for a closed / missing choke (psig)", 250, "Choke <= C27 or missing: IWHP <= this = INACTIVE (CHOKE), above = CHECK CHOKE. Both excluded.", False),
     (29, "QC compares each day with the valid days within +/- (days)", 30, "Shut-in days do not count. Minimum 7. 5000 = compare with the whole history (a lasting change of rate then becomes an outlier).", False),
-    (30, "IWHP unit in the status file (psig / psia)", "psig", "CONFIRM. psia is converted to psig at the import (minus 14.7 psi); every calculation uses psig. A wrong choice shifts BHP by 14.7 psi and II by about 5 %.", True),
-    (31, "Next import (REPLACE ALL / UPDATE)", "REPLACE ALL", "REPLACE ALL removes all Rate, IWHP and Choke values first (the delivered days are EXAMPLE data), then the macro sets UPDATE = only the days in the file change.", False),
+    (30, "IWHP unit in the status file (psig / psia)", "psig", "CONFIRM. psia is converted to psig at the import. A wrong choice moves BHP by 14.7 psi and II by about 5 %.", True),
+    (31, "Next import (REPLACE ALL / UPDATE)", "REPLACE ALL", "REPLACE ALL first removes all days (the delivered ones are EXAMPLE data). The macro then sets UPDATE: only days in the file change.", False),
     (32, "IWHP unit used by the last import (written by the macro)", None, "Empty = example data. If it differs from C30 the next UPDATE is refused, so psig and psia days cannot be mixed.", False),
 ]
 GROUPS = {5: "FILES", 7: "COMMANDS", 10: "SAFETY", 11: "CALIBRATION", 16: "QC", 18: "RUN", 20: "SAFETY",
@@ -465,7 +465,7 @@ finish(ct)
 
 # ================================================================ Wells
 we = wb.create_sheet("Wells")
-band(we, "Wells  ·  model inputs, one row per well", 30)
+band(we, "Wells  ·  model inputs, one row per well", 31)
 we["A2"] = ("Yellow = ASSUMED placeholder (no completion / reservoir data supplied) - replace with real data, then set APPROVED = Y. "
             "Only APPROVED wells are pushed to / saved in PROSPER. Row 5 = field keys used by Prosper_Map and macros.")
 we["A2"].font = F_N
@@ -533,8 +533,8 @@ for n, w in enumerate(wells):
         "PERM": 250, "HEIGHT": 80, "RE": 1500, "RW": 0.354,
         "GAS_SG": 1.35 if gas else None, "H2S": 30.0 if gas else None, "CO2": 60.0 if gas else None,
         "CAL_START": cal_start, "CAL_END": cal_end,
-        "NOTES": "ALL numeric inputs are ASSUMED placeholders - replace." if not gas
-        else "ASSUMED placeholders. Rate unit assumed MMscf/d. Native model: Acid_Gas_EOS.",
+        "NOTES": "ASSUMED placeholders: replace them." if not gas
+        else "ASSUMED placeholders; rate in MMscf/d.",
     }
     w_ = lambda k: f"{CL(WK[k])}{r}"
     lack = [(f'N({w_(k)})>0', t) for k, t in ([("PRES", "Pres"), ("TRES", "reservoir temp"), ("WHT", "injection temp"), ("MD_PERF", "MD"), ("TVD_PERF", "TVD"), ("TBG_MD", "tubing MD"), ("TBG_ID", "tubing ID")]
@@ -1704,6 +1704,7 @@ put(sa, 9, 2, f'=IFERROR(INDEX($T${W0}:$T${W1},MATCH(Control!$C$18,$A${W0}:$A${W
 d_ = DataValidation(type="list", formula1='"LATEST,ALL"')
 sa.add_data_validation(d_)
 d_.add("B8")
+note(sa, "A16", "GOOD = reservoir pressure known within B6 and II within \u00b1 50 %. Otherwise WEAK.")
 note(sa, "A12", "Limits: a fracture that opens within the first three steps cannot be seen.")
 note(sa, "A13", "PROSPER's PI model is a straight line too, so it is judged on the 'fit' steps only.")
 note(sa, "A14", "Surface readings only: friction is calculated from the tubing ID on Wells, not measured.")
@@ -1815,7 +1816,7 @@ for n in range(NST):
         "ST_PRES": f'=IF(ISNUMBER({V["ST_II"]}),({sy}-{b_}*{sx})/{nf},"")',
         "ST_PRPM": f'=IF(ISNUMBER({V["ST_II"]}),TINV(0.05,{nf}-2)*{se}*SQRT({sxx}/{den}),"")',
         "ST_MISS": f'=IF(ISNUMBER({V["ST_II"]}),{se},"")',
-        "ST_RESULT": f'=IF({on},"",IF({nf}<3,"TOO FEW STEPS",IF(N({V["ST_FS"]})>$B$11,"MOSTLY FRICTION",IF(NOT(ISNUMBER({V["ST_II"]})),"NOT POSSIBLE",IF({V["ST_PRPM"]}<=$B$6,"GOOD","WEAK")))))',
+        "ST_RESULT": f'=IF({on},"",IF({nf}<3,"TOO FEW STEPS",IF(N({V["ST_FS"]})>$B$11,"MOSTLY FRICTION",IF(NOT(ISNUMBER({V["ST_II"]})),"NOT POSSIBLE",IF(AND({V["ST_PRPM"]}<=$B$6,{V["ST_IIPM"]}<=0.5*{V["ST_II"]}),"GOOD","WEAK")))))',
         "ST_GAUGE": f'=IF({on},"",IFERROR(AVERAGEIFS({sr("SD_DIFF")},{sr("SD_TEST")},{k_},{sr("SD_OK")},1),""))',
         "ST_OKD": f'=IF(OR({V["ST_RESULT"]}="GOOD",{V["ST_RESULT"]}="WEAK"),IF(AND({V["ST_DATA"]}="EXAMPLE",COUNTIFS({tl("ST_WELL")},{V["ST_WELL"]},{tl("ST_DATA")},"real")>0),0,{V["ST_DATE"]}),0)',
         "ST_SEQ": f'=IF({V["ST_OKD"]}>0,{wx}*1000+COUNTIFS({tl("ST_WELL")},{V["ST_WELL"]},{tl("ST_OKD")},">0",{tl("ST_OKD")},"<"&{V["ST_OKD"]})+1,"")',
@@ -3469,7 +3470,7 @@ for n, w in enumerate(water_wells):
     ew.row_dimensions[r].height = 18
 limit_check(ew, f"C{E0}:C{E1}", -500, 500, "Reservoir pressure change (psi/year)")
 note(ew, f"A{E1 + 1}", "II needs a reservoir pressure. If it rises and you leave it constant here, II seems to fall although nothing is damaged; an SRIT tells the two apart. Type its yearly change, or enter at least four real step-rate tests: a clear trend is then used by itself.")
-note(ew, f"A{E1 + 2}", "Reference = points 4 to 15. After a job or a new pump, compare again once 6 points have passed. Months until the limit = at this trend and with today\'s rate held; empty after a sudden loss, whose trend would mean nothing.")
+note(ew, f"A{E1 + 2}", "Reference = points 4 to 15. After a job or a new pump, compare again once 6 points have passed. Months until the limit = at this trend, today\'s rate held, pressure change counted; empty after a sudden loss, whose trend would mean nothing.")
 for v_, stl in (("ALARM", BAD), ("WATCH", SERIOUS), ("DECLINING", WARN), ("STABLE", GOOD), ("II UP", ("E8EFFD", "1D4ED8")), ("NO MODEL", BAD), ("NO RECENT DATA", NEUTRAL), ("TOO LITTLE HISTORY", NEUTRAL)):
     chip(ew, f"B{E0}:B{E1}", v_, stl)
 # ---- selected well

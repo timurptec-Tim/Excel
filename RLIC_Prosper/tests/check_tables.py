@@ -94,8 +94,9 @@ for r, w in enumerate(WEL, 13):
         near(f"cmp {w} {nm}", g, e)
     if w in water:
         ia, ib = ii(qa, pa, WEL[w]), ii(qb, pb, WEL[w])
-        near(f"cmp {w} IIa", v[4], ia, 2e-4); near(f"cmp {w} IIb", v[8], ib, 2e-4); near(f"cmp {w} dII", v[12], ib / ia - 1, abs_=2e-4)
-        near(f"cmp {w} by IWHP", v[13], rate(pb, WEL[w], ia) - qa, abs_=3.0); near(f"cmp {w} parts add up", v[13] + v[14], qb - qa)
+        near(f"cmp {w} IIa", v[4], ia, 5e-4); near(f"cmp {w} IIb", v[8], ib, 5e-4); near(f"cmp {w} dII", v[12], ib / ia - 1, abs_=5e-4)
+        # the sheet keeps the friction coefficient of the test point: up to 0.1 % of the rate
+        near(f"cmp {w} by IWHP", v[13], rate(pb, WEL[w], ia) - qa, abs_=max(3.0, 1e-3 * qa)); near(f"cmp {w} parts add up", v[13] + v[14], qb - qa)
         near(f"cmp {w} result", v[15], "LOSS" if ib / ia - 1 < -flag else "GAIN" if ib / ia - 1 > flag else "STABLE")
 top = next(c.row for c in cp["A"] if c.value == "Year starting")
 for r, w in enumerate(water, top + 1):
@@ -125,9 +126,9 @@ wi = wb["What_If"]; ps = [wi.cell(9, c).value for c in range(4, 9)]; p0, dp = wi
 gains = {w: rate(p0 + dp, WEL[w], ii(*test[w], WEL[w])) - rate(p0, WEL[w], ii(*test[w], WEL[w])) for w in water}
 for r, w in enumerate(water, 10):
     v = [c.value for c in wi[r]]; i = ii(*test[w], WEL[w])
-    for p, g in zip(ps, v[3:8]): near(f"if {w} rate@{p}", g, rate(p, WEL[w], i), 2e-4)
+    for p, g in zip(ps, v[3:8]): near(f"if {w} rate@{p}", g, rate(p, WEL[w], i), 5e-4)       # the sheet updates the friction factor once per rate
     near(f"if {w} gain", v[8], gains[w], abs_=1.5); near(f"if {w} gain%", v[9], gains[w] / rate(p0, WEL[w], i), abs_=3e-4)
-    near(f"if {w} rank", v[10], 1 + sum(g > gains[w] for g in gains.values()))
+    lo, hi = 1 + sum(g > gains[w] + 1.5 for g in gains.values()), sum(g > gains[w] - 1.5 for g in gains.values()); near(f"if {w} rank", v[10], min(max(v[10], lo), hi))   # wells within 1.5 bbl/d may swap
 top = next(c.row for c in wi["A"] if str(c.value).startswith("Test size")); size = [wi.cell(top, 5 + 2 * k).value for k in range(6)]
 KEY = ["PRES", "TVD_PERF", "TBG_ID", "TBG_ROUGH", "SAL_PPM", "MU_W"]; NAME = [wi.cell(top - 1, 5 + 2 * k).value.rsplit(" (", 1)[0] for k in range(6)]
 eff = {}

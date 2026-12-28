@@ -56,6 +56,7 @@ else:                                                                          #
                 if i == 200: continue                                          # a day without any record: the example value must not stay
                 gas = w == "RLIC-3"
                 for k, v in enumerate((w, D(2025, 9, 25) + dt.timedelta(i), round(random.uniform(36, 41) if gas else random.uniform(4200, 4800), 1), round(random.uniform(1310, 1320) if gas else random.uniform(450, 456), 1), 50)): ws.cell(3 + i, c0 + k, v)
+    CLEAN = os.path.join(WORKD, "clean.xlsx"); wb.save(CLEAN)                   # the short edge files must hold only their own fault
     a, b = wb["WWI"], wb["TST_S5"]
     a["A50"] = "rlic 1"; a["A60"] = " RLIC - 01 "; a["C70"] = "6,123.4"; a["D71"] = "512 psi"; a["D72"] = "600.5 psia"; a["D73"] = "512 psig"; a["C74"] = "n/a"; a["C75"] = "1.2E3"; a["C76"] = "   "; a["C77"] = -5; a["E78"] = 105; a["C79"] = D(2025, 1, 1)
     a.append([None, D(2026, 1, 5), 1, 1, 50])
@@ -63,8 +64,8 @@ else:                                                                          #
     MAIN = os.path.join(WORKD, "main.xlsx"); wb.save(MAIN); EDGE = os.path.join(WORKD, "edge"); os.makedirs(EDGE, exist_ok=True)
     last = max(sr.read(MAIN)[0]["1"])
 
-    def edge(name, fn, src=MAIN, tail=None):
-        w_ = openpyxl.load_workbook(src)
+    def edge(name, fn, tail=None):
+        w_ = openpyxl.load_workbook(MAIN if tail is None else CLEAN)
         if tail is not None:
             for s_ in w_.worksheets: s_.delete_rows(3, max(0, s_.max_row - 2 - tail))
         fn(w_); w_.save(os.path.join(EDGE, name + ".xlsx"))
