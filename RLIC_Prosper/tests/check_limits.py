@@ -44,7 +44,7 @@ TESTS = {"XX-7": [(25, 60), (25, 0)], "XX-8B": [(26, 0), (25.5, 0), (20, 0)], "X
 WEL["XX-18"]["PRES"] = 2600                          # above the measured BHP: no model possible
 wb["Wells"].cell(WROW["XX-18"], ks.index("PRES") + 1).value = 2600
 ol, sm = wb["Operating_Limits"], wb["Stimulation"]
-okey, oks, _ = keyed(val["Operating_Limits"], "OL_WELL", 42)
+okey, oks, _ = keyed(val["Operating_Limits"], "OL_WELL", 43)
 skey, sks, _ = keyed(val["Stimulation"], "SM_WELL", 41)
 ol["C5"], ol["C6"] = FG0, H0
 for i, w in enumerate(water + gas):
@@ -73,7 +73,7 @@ wb.save(OUT)
 tmp = OUT + ".d"; os.makedirs(tmp, exist_ok=True)
 subprocess.run(["soffice", "--headless", "--norestore", f"-env:UserInstallation=file://{tmp}/prof", "--convert-to", "xlsx", "--outdir", tmp, OUT], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
 v = openpyxl.load_workbook(os.path.join(tmp, os.path.basename(OUT)), data_only=True)
-O, S = keyed(v["Operating_Limits"], "OL_WELL", 42)[2], keyed(v["Stimulation"], "SM_WELL", 41)[2]
+O, S = keyed(v["Operating_Limits"], "OL_WELL", 43)[2], keyed(v["Stimulation"], "SM_WELL", 41)[2]
 raw = {w: [(r[0], r[h3[w] - 1], r[h3[w]]) for r in v["Daily_Monitor"].iter_rows(min_row=5, max_col=max(h3.values()) + 2, values_only=True) if r[0]] for w in water + gas}
 start, end = WEL["XX-1"]["CAL_START"], WEL["XX-1"]["CAL_END"]
 
@@ -128,7 +128,7 @@ for k, w in enumerate(order):
     total += gains[w]; near(f"rank {k + 1}", (top[k][0], top[k][1], top[k][2]), (w, tier[w], k + 1)); near(f"rank {k + 1} adding up", top[k][6], total, abs_=20)
 near("others have no rank", {r[2] for r in top[len(order):]} <= {None, ""}, True); near("every well once", sorted(r[0] for r in top), sorted(water))
 wi = {r[0]: r for r in v["What_If"].iter_rows(min_row=10, max_row=22, max_col=12, values_only=True)}
-for w in water: near(f"What_If {w}", wi[w][11], O[w]["OL_HA"] or None)
+for w in water: near(f"What_If {w}", wi[w][11], O[w]["OL_HA"] or O[w]["OL_HLIM"])
 # charts: categories and values must cover the same rows (a header one row too high shifts every bar)
 from openpyxl.utils import range_boundaries
 span = lambda ref: range_boundaries(ref.split("!")[1].replace("$", ""))

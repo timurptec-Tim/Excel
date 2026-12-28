@@ -8,9 +8,9 @@ def tab(sheet, key, width):
     return {r[0]: dict(zip(a[k], r), ROW=k + 2 + i) for i, r in enumerate(a[k + 1:k + 16]) if r[0] in wells}, {x: col_letter(i + 1) for i, x in enumerate(a[k])}
 
 
-def lim(): return tab("Operating_Limits", "OL_WELL", 42)[0]
+def lim(): return tab("Operating_Limits", "OL_WELL", 43)[0]
 def stim(): return tab("Stimulation", "SM_WELL", 41)[0]
-def lset(w, key, v): t, c = tab("Operating_Limits", "OL_WELL", 42); setc("Operating_Limits", f"{c[key]}{t[w]['ROW']}", v)
+def lset(w, key, v): t, c = tab("Operating_Limits", "OL_WELL", 43); setc("Operating_Limits", f"{c[key]}{t[w]['ROW']}", v)
 def sset(w, key, v): t, c = tab("Stimulation", "SM_WELL", 41); setc("Stimulation", f"{c[key]}{t[w]['ROW']}", v)
 def near(a, b, tol=1e-6): return isinstance(a, float) and abs(a - b) <= tol * max(1, abs(b))
 def mock_bhp(q, whp, tvd): return whp + ph(tvd) - K * q * q
@@ -26,6 +26,8 @@ def solve(pi, pres, tvd, h, g, qlim, k=1.0):
 
 
 pit = cell("Prosper_Map", f"G{map_row('PUSH', 'PI', 'WATER')}")
+check("limits: maximum IWHP as given: 600 psig water, 1,600 psig CO2 wells", all(x["OL_HLIM"] == (600 if w in WATER else 1600) for w, x in lim().items()), {w: x["OL_HLIM"] for w, x in lim().items()})
+check("limits: the pressure is known, the gradient is not -> it says from which gradient 600 psig is safe", "600 psig is safe from" in lim()["XX-1"]["OL_DO"] and near(lim()["XX-1"]["OL_GN"], (lim()["XX-1"]["OL_QH"] / cal()["XX-1"]["II_CAL"] + cal()["XX-1"]["PRES"] + 114.7) / 4000), lim()["XX-1"]["OL_DO"])
 set_all("RUN", "Y", only=("XX-1", "XX-2", "XX-11", "XX-3"))
 check("limits: nothing typed -> LIMITS MISSING everywhere, no allowed rate", all(x["OL_STATUS"] == "LIMITS MISSING" and x["OL_QA"] == "" for x in lim().values()) and all(x["SM_DEC"] == "LIMITS MISSING" and x["SM_RANK"] == "" if "SM_RANK" in x else x["SM_DEC"] == "LIMITS MISSING" for x in stim().values()))
 run("RunLimits")

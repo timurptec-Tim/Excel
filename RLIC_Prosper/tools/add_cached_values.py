@@ -47,6 +47,10 @@ try:
                 t, val = "b", "1" if v else "0"
             elif isinstance(v, (dt.datetime, dt.date)):
                 t, val = None, repr(float(to_excel(v)))
+            elif isinstance(v, dt.time):             # a date cell holding 0 (or less than a day) is read as a time
+                t, val = None, repr((v.hour * 3600 + v.minute * 60 + v.second) / 86400)
+            elif isinstance(v, dt.timedelta):
+                t, val = None, repr(v.total_seconds() / 86400)
             elif isinstance(v, (int, float)):
                 t, val = None, repr(float(v)) if isinstance(v, float) else str(v)
             else:

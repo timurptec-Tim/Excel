@@ -1,4 +1,4 @@
-# RLIC injector well model: Excel ↔ PROSPER (OpenServer), V6
+# RLIC injector well model: Excel ↔ PROSPER (OpenServer), V7
 
 V3 is the corrected standalone baseline, built before any HTML integration. V2 fixed the first audit (BUG-01 to BUG-20). V3 fixes the second audit (V2-01 to V2-09), which includes the RLIC choke-based day rules. See [What changed in V3](#what-changed-in-v3) and [What changed in V2](#what-changed-in-v2).
 
@@ -9,7 +9,7 @@ V3 is the corrected standalone baseline, built before any HTML integration. V2 f
 | `tools/build_workbook.py` | Regenerates the workbook from a status file: `python tools/build_workbook.py data/RLIC_status_3y.xlsx RLIC_Prosper_Well_Model.xlsx` |
 | `tools/add_cached_values.py` | Run after the build: `python tools/add_cached_values.py RLIC_Prosper_Well_Model.xlsx`. LibreOffice (headless) calculates a copy of the workbook, and the results are stored in the formula cells. Protected View and file previews then show numbers, and Excel still recalculates on open. |
 | `data/RLIC_status_3y.xlsx` | Source status data. It is DUMMY synthetic data for 15 wells (13 water injectors and 2 acid-gas injectors), covering 15-Oct-2023 to 14-Oct-2026. |
-| `tests/` | `python3 tests/run_all.py RLIC_Prosper_Well_Model.xlsx vba/RLIC_Prosper_Link.bas /tmp/rlic_test` runs the real VBA in LibreOffice (VBA compatibility mode) against a mock OpenServer object, in independent parts at the same time. `python3 tests/check_tables.py RLIC_Prosper_Well_Model.xlsx` recalculates Well_Summary, Comparison, What_If and the measured and native side of Date_Check in plain Python and compares every number. `python3 tests/check_srit.py RLIC_Prosper_Well_Model.xlsx /tmp/srit10.xlsx` does the same for the SRIT sheets on a generated ten-year campaign, and `python3 tests/check_limits.py RLIC_Prosper_Well_Model.xlsx /tmp/limits.xlsx` for Operating_Limits and Stimulation with every kind of limit in play. `python3 tests/check_vba.py vba/RLIC_Prosper_Link.bas` checks the module for undeclared variables. |
+| `tests/` | `python3 tests/run_all.py RLIC_Prosper_Well_Model.xlsx vba/RLIC_Prosper_Link.bas /tmp/rlic_test` runs the real VBA in LibreOffice (VBA compatibility mode) against a mock OpenServer object, in independent parts at the same time. `python3 tests/check_tables.py RLIC_Prosper_Well_Model.xlsx` recalculates Well_Summary, Comparison, What_If and the measured and native side of Date_Check in plain Python and compares every number. `python3 tests/check_srit.py RLIC_Prosper_Well_Model.xlsx /tmp/srit10.xlsx` does the same for the SRIT sheets on a generated ten-year campaign, and `python3 tests/check_limits.py RLIC_Prosper_Well_Model.xlsx /tmp/limits.xlsx` for Operating_Limits and Stimulation with every kind of limit in play. `python3 tests/check_watch.py RLIC_Prosper_Well_Model.xlsx /tmp/watch.xlsx` puts known losses and known tubing friction into a copy and checks Early_Warning and Friction_Match. `python3 tests/check_vba.py vba/RLIC_Prosper_Link.bas` checks the module for undeclared variables. |
 
 ## Set-up (Windows, Excel desktop, PROSPER with an OpenServer licence)
 1. Open the workbook and save it as `.xlsm`.
@@ -26,7 +26,7 @@ V3 is the corrected standalone baseline, built before any HTML integration. V2 f
 
 ## Workbook design
 Every sheet uses the same look. It is built by `tools/build_workbook.py` and changes no cell, row or key that the macros read.
-- **Title band:** each sheet opens with a navy band and a one-line note. Tabs are coloured by role: blue = inputs (Control, Wells, SRIT_Data, Prosper_Map), teal = data and model (Daily_Monitor, Calibration), violet = analysis (Well_Summary, Comparison, What_If, SRIT_Analysis, SRIT_Trend, Operating_Limits, Stimulation, Date_Check, Sensitivity, Plot), slate = macro outputs (Prosper_Results, Calibration_History, Prosper_Readback, Log).
+- **Title band:** each sheet opens with a navy band and a one-line note. Tabs are coloured by role: blue = inputs (Control, Wells, SRIT_Data, Prosper_Map), teal = data and model (Daily_Monitor, Calibration), violet = analysis (Well_Summary, Comparison, What_If, SRIT_Analysis, SRIT_Trend, Operating_Limits, Stimulation, Early_Warning, Friction_Match, Date_Check, Sensitivity, Plot), slate = macro outputs (Prosper_Results, Calibration_History, Prosper_Readback, Log).
 - **Tables:** light headers with a navy rule, hairline rows, banded rows on the long sheets and no gridlines. Field-key rows are small grey monospace text.
 - **Colour meaning is unchanged:**
   - blue text in a light field = input;
@@ -47,7 +47,7 @@ All are live formulas on the other sheets. They follow the date range when an im
 | Comparison | 1. Period A against period B | OK-day averages between the dates in B5:C6. II = rate / (Pwf − Pres). The rate change is split in two: the change period A's II would give at period B's IWHP, and the rest, which is injectivity. LOSS or GAIN when II moves more than B8 (5 %, assumed). |
 | Comparison | 2. Year by year | 12-month periods from the first day of data, four years. |
 | Comparison | 3. Native model against measured rate | Error = actual / model − 1 on all OK days, compared with simply assuming the test rate every day. |
-| What_If | 1. Rate of every water injector at each IWHP | IWHP cases from Sensitivity!J2:N2. The friction factor is updated at each rate. Orange = above the highest allowed IWHP of Operating_Limits. |
+| What_If | 1. Rate of every water injector at each IWHP | IWHP cases from Sensitivity!J2:N2. The friction factor is updated at each rate. Orange = above the highest allowed IWHP of Operating_Limits. While the fracture gradient is missing, only the maximum IWHP counts. |
 | What_If | 2–3. Effect of a wrong input on II | Each input is moved down and up by the test size in the yellow cells (assumed). `impossible` = with that input the well could not have taken the measured rate. |
 | Prosper_Readback | Input check, from column I | After `Pull inputs`: `same`, `DIFFERENT`, `FAILED` or `not read` for all 13 inputs of each well. Run it before setting APPROVED = Y. |
 
@@ -58,7 +58,7 @@ All are live formulas on the other sheets. They follow the date range when an im
 ## Step-rate tests (SRIT_Data, SRIT_Analysis, SRIT_Trend)
 One test point can't separate injectivity from reservoir pressure. Several rates can: BHP = reservoir pressure + rate / II.
 
-**Entering tests.** Paste the approved steps into **SRIT_Data**, columns A to I, one row per step. Same well and same date = one test. Row order doesn't matter. There is room for 2,400 steps and 400 tests (13 wells × 2 tests a year × 15 years). Clear the ten EXAMPLE rows first. A gauge BHP is optional: when given, it replaces the calculated BHP. `Use step? = N` leaves a step out. `CHECK ROW` marks a row that can't be used.
+**Entering tests.** Paste the approved steps into **SRIT_Data**, columns A to J, one row per step. Same well and same date = one test. Row order doesn't matter. There is room for 2,400 steps and 400 tests (13 wells × 2 tests a year × 15 years). Clear the ten EXAMPLE rows first. A downhole gauge pressure is optional: when given, it replaces the calculated BHP. Column J is the depth (TVD) of the gauge; leave it empty when the reading is already at mid-perf depth. `Use step? = N` leaves a step out. `CHECK ROW` marks a row that can't be used.
 
 **SRIT_Analysis**, for every test:
 - II and reservoir pressure, each with its 95 % uncertainty. GOOD = reservoir pressure is known within ±50 psi (B6), otherwise WEAK. Fewer than three steps give no result.
@@ -74,11 +74,10 @@ What to keep in mind:
 - The calculated BHP uses today's tubing and fluid on Wells for all dates. If a well was recompleted, use gauge BHP for the older tests.
 
 ## Operating limits (Operating_Limits)
-The highest rate and IWHP each well may use. **Type two things first**: the fracture gradient (C5, or per well) and the maximum IWHP (C6, or per well). Neither is assumed: until both are known, a well shows LIMITS MISSING and gets no allowed rate.
+The highest rate and IWHP each well may use. The maximum IWHP is filled in as given by RLIC: **600 psig for water injectors (C6)** and **1,600 psig for the CO2 wells XX-3 and XX-4 (C9)**. A value per well overrides it. **Still to type: the fracture gradient** (C5 for water injectors, per well for the CO2 wells). It is never assumed: until it is known, a well shows LIMITS MISSING and gets no allowed rate. Meanwhile the sheet says from which gradient up 600 psig is safe.
 
 - Fracture pressure = gradient × mid-perf TVD, read as absolute pressure (14.7 psi on the safe side if your gradient is based on gauge pressure). Allowed BHP = fracture pressure − margin (C7, 100 psi, assumed).
 - If a real step-rate test saw a fracture open below that pressure, the highest BHP that still held in the latest such test is used instead (`SRIT yyyy`). EXAMPLE tests are ignored.
-- Maximum IWHP = the lowest of wellhead rating, permit and what the system can deliver at the well.
 - Velocity limit = C / √density (API RP 14E, C in C8, 100, assumed). A maximum rate per well is optional.
 - The allowed rate is the lowest of these, at today's II and reservoir pressure. `Limited by` names the one that governs.
 - History counts every day with injection above a limit, outlier days included, because pressure spikes are exactly what QC removes elsewhere. It applies today's limits to all dates.
@@ -94,6 +93,29 @@ Ranks the water injectors by what a job adds **within those limits**, on top of 
 - Not included: cost, risk, how long the effect lasts, interference between wells, and water supply.
 
 **In PROSPER** (`Limits in PROSPER`): for each well with RUN = Y and both limits typed, the macro searches for the highest IWHP at which PROSPER respects the maximum IWHP, the allowed BHP and the rate limit, first with today's PI, then with the PI after the job. Only calculated points that respect every limit are written. The PI is put back and read back. Nothing is saved.
+
+## Early warning (Early_Warning)
+Finds a well that is losing injectivity before its rate shows it: when IWHP is raised to hold the rate, the rate says nothing.
+
+- Each point is the median II of 30 days. The latest point is compared with the 12 points that ended three points earlier.
+- **WATCH** = the latest point is lower by more than 5 % (assumed) or by more than the well's own scatter allows (99 %), whichever is larger. **ALARM** = the point before was too. **DECLINING** = a clear trend of at least 5 % a year over the last 15 points. **II UP** = the same limit on the other side: a job, an open fracture or a meter fault.
+- It uses every day with a VALID pressure, not only `QC = OK`. The daily QC drops days whose rate is more than 25 % from the median, so a well that lost 40 % kept 2 OK days out of 59 in the test: a warning built on OK days would have gone silent.
+- `Months until the limit` = at this trend, with today's rate held, against the limits typed on Operating_Limits. It is empty after a sudden loss.
+- A rising reservoir pressure looks like a loss. Type its yearly change in column C, or enter at least four real step-rate tests: a clear trend is then used by itself.
+- C5 can be set to an older date to see what the sheet would have said then.
+- In a simulation with 1.8 to 2.8 % scatter between points, 13 healthy wells gave 0.4 to 1.4 false WATCH a year and about 0.1 false ALARM or fewer. A sudden loss of 10 % was seen at the first point in 71 to 98 % of cases, one of 15 % in at least 98 %. A loss of 5 % is often missed.
+
+## Tubing friction match (Friction_Match)
+Compares the calculated tubing friction with downhole gauges on SRIT_Data. IWHP + head − gauge = an offset + friction. Friction grows with the rate; head, gauge depth and gauge zero do not, so at least three rates on one date separate them. Every test has its own offset.
+
+- **CHANGE** = the friction differs clearly (95 %) from the calculated one: the sheet gives the roughness that fits, and the tubing ID that would fit if the cause is scale. **AGREES**, **WEAK** (not known within ± 0.25, assumed), **CHECK DATA** (less friction than in a smooth pipe), **TOO FEW POINTS**, **NO GAUGE DATA**.
+- Roughness is the value to change because the same input feeds both models: Wells!TBG_ROUGH is pushed to PROSPER. The friction multiplier is not.
+- A head difference of more than 15 psi (assumed) is reported separately. It points at gauge depth, TVD, salinity or gauge zero.
+- Friction of each test against time: scale shows as a rise from test to test. `Use tests since` leaves out tests from before a workover.
+- Expected precision with a 3 psi gauge error and five rates up to 9,000 bbl/d: ± 0.20 with one test, ± 0.11 with two.
+- Nothing on Wells is changed for you, and EXAMPLE rows are ignored.
+
+**In PROSPER** (`Friction in PROSPER`): reads PROSPER's BHP at the measured rate, IWHP and temperature of each gauge step, with the roughness now and with the roughness that fits. The friction of each is shown against the measured one: 1.00 = agrees, orange = more than 10 % off. PI, reservoir pressure and roughness are put back and read back. Nothing is saved.
 
 ## PROSPER at other dates (Date_Check)
 At its own test point, a calibrated PROSPER model matches by design. This sheet tests it elsewhere. Set up to six date windows (from and to; use the same day twice for a one-day test such as an SRIT) and run `PROSPER at other dates`.
@@ -174,6 +196,16 @@ At its own test point, a calibrated PROSPER model matches by design. This sheet 
 - **Extend date range to today:** adds empty days up to today.
 - **Log:** every OpenServer call and its status, marked OK, WARN or error. The sheet trims itself to the newest 20,000 entries once it passes 50,000.
 - **Plot:** shows actual rate against the model rate at the measured IWHP, the injectivity ratio and a Hall plot. Use it to spot loss of injectivity.
+
+## What changed in V7
+| Item | Change |
+|---|---|
+| Early_Warning | New sheet: 30-day injectivity of every water injector against its own history. |
+| Friction_Match, `RunFriction` | New sheet, macro and button `Friction in PROSPER`. |
+| SRIT_Data | New input column J, gauge depth. The calculated columns moved one to the right. |
+| Operating_Limits | Maximum IWHP filled in: 600 psig water, 1,600 psig CO2 wells (new cell C9). New: the fracture gradient from which that pressure is safe. |
+| What_If | Uses the maximum IWHP while the fracture gradient is missing. |
+| Stored values | **Fixed:** a date cell holding 0 was stored as the text `00:00:00`. Only Protected View and previews were affected; Excel recalculates on open. |
 
 ## What changed in V6
 | Item | Change |

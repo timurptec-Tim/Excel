@@ -1,7 +1,7 @@
 Attribute VB_Name = "RLIC_Prosper_Link"
 '==============================================================================
 ' RLIC injector well model  -  Excel <-> PROSPER link via Petex OpenServer
-' Version V6 (operating limits and stimulation in PROSPER, 28-Dec-2026)
+' Version V7 (early warning and tubing friction match, 28-Dec-2026)
 '
 ' Import into RLIC_Prosper_Well_Model (saved as .xlsm):
 '   Alt+F11 > File > Import File > RLIC_Prosper_Link.bas, then run InstallButtons.
@@ -27,6 +27,8 @@ Attribute VB_Name = "RLIC_Prosper_Link"
 '                             model and with the II and reservoir pressure of the test (never saves)
 '   RunLimits               - searches in PROSPER for the highest IWHP that respects the limits typed on
 '                             Operating_Limits, with today's PI and with the PI after a job (never saves)
+'   RunFriction             - PROSPER's BHP at the measured rate of every downhole-gauge step, with the
+'                             roughness now and with the roughness that fits the gauges (never saves)
 '   ImportStatusData        - loads an RLIC status workbook into Daily_Monitor (extends the dates)
 '   ExtendDateRange         - adds empty days to Daily_Monitor / Plot up to today
 '
@@ -74,6 +76,7 @@ Private Const SH_SD As String = "SRIT_Data"
 Private Const SH_SA As String = "SRIT_Analysis"
 Private Const SH_OL As String = "Operating_Limits"
 Private Const SH_SM As String = "Stimulation"
+Private Const SH_FM As String = "Friction_Match"
 Private gCalOutcome As String              ' outcome of the last calibration ("" = not started)
 Private gCalPi As Double                   ' its accepted or best trial PI
 Private gCalBefore As Double               ' PI in PROSPER memory before it
@@ -2087,6 +2090,181 @@ Private Function RateLimitName(ByVal wl As Worksheet, ByVal r As Long, ByVal kO 
     End If
 End Function
 
+' For every water injector with RUN = Y and a friction match: the BHP PROSPER calculates at the measured rate
+' and IWHP of each gauge step (Friction_Match!C7: LATEST test or ALL), with the roughness now in PROSPER and
+' with the roughness that fits. Tubing friction does not depend on the reservoir, so a low reservoir pressure and
+' the PI that gives the measured rate are used meanwhile. All three are put back and read back. Nothing is saved.
+Public Sub RunFriction()
+    Const T As String = "Friction in PROSPER"
+    Dim wf As Worksheet, sd As Worksheet, w As Variant, well As String, wtype As String, kF As Long, kD As Long, r As Long, i As Long, n As Long, lastD As Long
+    Dim cX As Long, cN As Long, cT As Long, cP As Long, steps() As Long, tLast As Double, allTests As Boolean, use As Boolean, pass As Long, nRun As Long
+    Dim piTag As String, prTag As String, rgTag As String, pi0 As Double, p0 As Double, rg0 As Double, pLow As Double, b As Double, ok As Boolean
+    Dim rgFit As Variant, rgNow As Variant, msg As String, stopMsg As String, res() As Double, col As Long
+    If Not StartMacro(T) Then Exit Sub
+    On Error GoTo fail
+    Set wf = ThisWorkbook.Worksheets(SH_FM)
+    Set sd = ThisWorkbook.Worksheets(SH_SD)
+    kF = KeyRowOf(wf, "FM_WELL")
+    kD = KeyRowOf(sd, "SD_WELL")
+    allTests = (UCase$(SafeStr(wf.Range("C7").Value)) = "ALL")
+    If kF = 0 Or kD = 0 Then
+        LogLine "", "FRICTION", SH_FM, "", "Key rows FM_WELL / SD_WELL not found in column A"
+    ElseIf Connect() Then
+        cX = ColOf(sd, kD, "SD_FX"): cN = ColOf(sd, kD, "SD_FN"): cT = ColOf(sd, kD, "SD_DATE"): cP = ColOf(sd, kD, "SD_PWF")
+        lastD = sd.Cells(sd.Rows.Count, 1).End(xlUp).Row
+        For Each w In RunWells()
+            If gAbort Then Exit For
+            well = CStr(w)
+            r = RowOfWell(wf, kF, well)
+            If r > 0 Then
+                ClearLimitRun wf, r, kF, "FM_RUN,FM_TIME,FM_SIG"
+                ' the gauge steps to run: tests with at least two gauge points, latest date or all
+                tLast = 0
+                For i = kD + 1 To lastD
+                    If SafeStr(sd.Cells(i, 1).Value) = well Then
+                        ClearLimitRun sd, i, kD, "SD_FB0,SD_FB1"
+                        If FrictionStep(sd, i, cX, cN) Then
+                            If CDbl(sd.Cells(i, cT).Value) > tLast Then tLast = CDbl(sd.Cells(i, cT).Value)
+                        End If
+                    End If
+                Next i
+                n = 0
+                pLow = 1000000
+                ReDim steps(0 To 0)
+                For i = kD + 1 To lastD
+                    use = (SafeStr(sd.Cells(i, 1).Value) = well)
+                    If use Then use = FrictionStep(sd, i, cX, cN)
+                    If use And Not allTests Then use = (CDbl(sd.Cells(i, cT).Value) = tLast)
+                    If use Then
+                        n = n + 1
+                        ReDim Preserve steps(0 To n)
+                        steps(n) = i
+                        If sd.Cells(i, cP).Value < pLow Then pLow = sd.Cells(i, cP).Value
+                    End If
+                Next i
+                If n > 0 And IsNum(wf.Cells(r, ColOf(wf, kF, "FM_F")).Value) Then
+                    SetStatus T & ": " & well & " (" & n & " step(s))"
+                    nRun = nRun + 1
+                    stopMsg = ""
+                    msg = ""
+                    ReDim res(1 To 2, 1 To n)
+                    wtype = WellType(well)
+                    piTag = MapTag(Ctl(12), "PUSH", wtype)
+                    prTag = MapTag("PRES", "PUSH", wtype)
+                    rgTag = MapTag("TBG_ROUGH", "PUSH", wtype)
+                    rgFit = wf.Cells(r, ColOf(wf, kF, "FM_E1")).Value
+                    rgNow = wf.Cells(r, ColOf(wf, kF, "FM_E0")).Value
+                    wf.Cells(r, ColOf(wf, kF, "FM_SIG")).Value = SafeStr(wf.Cells(r, ColOf(wf, kF, "FM_SIGNOW")).Value)
+                    wf.Cells(r, ColOf(wf, kF, "FM_TIME")).Value = Now
+                    wf.Cells(r, ColOf(wf, kF, "FM_RUN")).Value = "Stopped: run not finished"
+                    If Len(piTag) = 0 Or Len(prTag) = 0 Or Len(rgTag) = 0 Or Len(MapTag("IWHP", "RUN", wtype)) = 0 _
+                       Or Len(MapTag("RATE", "RESULT", wtype)) = 0 Or Len(MapTag("BHP", "RESULT", wtype)) = 0 Then
+                        stopMsg = "no active PI, PRES, TBG_ROUGH, IWHP, RATE or BHP tag in Prosper_Map"
+                    ElseIf Not PrepareWell(well) Then
+                        stopMsg = PrepFailMsg()
+                    ElseIf Not ApplyMap("RUN", well, "IWHP") Then
+                        stopMsg = "run conditions other than IWHP (temperature) could not be set"
+                    Else
+                        pi0 = DoGetNum(piTag, well, ok)
+                        If ok Then p0 = DoGetNum(prTag, well, ok)
+                        If ok Then rg0 = DoGetNum(rgTag, well, ok)
+                        If Not ok Then
+                            stopMsg = "PI, reservoir pressure and roughness in PROSPER could not be read, so they could not be put back"
+                        Else
+                            pLow = pLow - 500
+                            If pLow < 0 Then pLow = 0
+                            If Not DoSet(prTag, pLow, well) Then stopMsg = "a value could not be set - see Log"
+                            For pass = 1 To 2
+                                If Len(stopMsg) = 0 And pass = 2 Then
+                                    If Not IsNum(rgFit) Then Exit For
+                                    If Not DoSet(rgTag, rgFit, well) Then stopMsg = "the roughness that fits could not be set"
+                                End If
+                                If Len(stopMsg) > 0 Or gAbort Then Exit For
+                                For i = 1 To n
+                                    If Not BhpAtRate(sd, kD, steps(i), well, wtype, piTag, pLow, b) Then
+                                        stopMsg = "no PROSPER result at " & Format$(sd.Cells(steps(i), ColOf(sd, kD, "SD_RATE")).Value, "0") & " bbl/d - see Log"
+                                        Exit For
+                                    End If
+                                    res(pass, i) = b
+                                Next i
+                            Next pass
+                            If gAbort And Len(stopMsg) = 0 Then stopMsg = "run was interrupted"
+                            ' the model as it was, confirmed by reading it
+                            ok = PutBack(piTag, pi0, well)
+                            If Not PutBack(prTag, p0, well) Then ok = False
+                            If Not PutBack(rgTag, rg0, well) Then ok = False
+                            If Not ok Then stopMsg = "PI, reservoir pressure or roughness could not be put back in PROSPER memory (nothing was saved)"
+                        End If
+                    End If
+                    If Len(stopMsg) > 0 Then
+                        LogLine well, "FRICTION", "", "", "Stopped: " & stopMsg
+                        msg = "Stopped: " & stopMsg
+                    Else
+                        For pass = 1 To 2
+                            col = ColOf(sd, kD, IIf(pass = 1, "SD_FB0", "SD_FB1"))
+                            If pass = 1 Or IsNum(rgFit) Then
+                                For i = 1 To n
+                                    sd.Cells(steps(i), col).Value = res(pass, i)
+                                Next i
+                            End If
+                        Next pass
+                        msg = n & " step(s)" & IIf(IsNum(rgFit), ", both roughness values", ", roughness now")
+                        If IsNum(rgNow) Then
+                            If Abs(rg0 - rgNow) > 0.000001 Then msg = msg & "; PROSPER has roughness " & Trim$(Str$(rg0))
+                        End If
+                    End If
+                    wf.Cells(r, ColOf(wf, kF, "FM_RUN")).Value = msg
+                End If
+            End If
+        Next w
+        If nRun = 0 And Not gAbort Then LogLine "", "FRICTION", SH_FM, "", "WARN: no water injector with RUN = Y has a friction match - nothing to run"
+    End If
+done:
+    EndMacro T
+    Exit Sub
+fail:
+    RuntimeFail T
+    Resume done
+End Sub
+
+' True when a row of SRIT_Data is a gauge point of a test with at least two gauge points.
+Private Function FrictionStep(ByVal sd As Worksheet, ByVal r As Long, ByVal cX As Long, ByVal cN As Long) As Boolean
+    If IsNum(sd.Cells(r, cX).Value) And IsNum(sd.Cells(r, cN).Value) Then FrictionStep = (sd.Cells(r, cN).Value < 0.51)
+End Function
+
+' BHP PROSPER calculates at the measured rate, IWHP and temperature of one step: the PI is adjusted until the rate fits (0.05 %).
+Private Function BhpAtRate(ByVal sd As Worksheet, ByVal kD As Long, ByVal r As Long, ByVal well As String, ByVal wtype As String, _
+                           ByVal piTag As String, ByVal pRes As Double, ByRef b As Double) As Boolean
+    Dim q As Double, qm As Double, x As Double, f As Double, ok As Boolean, okB As Boolean, i As Long, wht As Variant, whtTag As String
+    qm = sd.Cells(r, ColOf(sd, kD, "SD_RATE")).Value
+    whtTag = MapTag("WHT", "RUN", wtype)
+    wht = sd.Cells(r, ColOf(sd, kD, "SD_WHT")).Value
+    If Len(whtTag) > 0 And IsNum(wht) Then
+        If Not DoSet(whtTag, wht, well) Then Exit Function
+    End If
+    If Not DoSet(MapTag("IWHP", "RUN", wtype), sd.Cells(r, ColOf(sd, kD, "SD_WHP")).Value, well) Then Exit Function
+    f = sd.Cells(r, ColOf(sd, kD, "SD_DPF")).Value               ' calculated friction: only speeds up the search
+    x = qm / (sd.Cells(r, ColOf(sd, kD, "SD_PWF")).Value - pRes)
+    For i = 1 To 12
+        If gAbort Then Exit Function
+        If Not DoSet(piTag, x, well) Then Exit Function
+        If Not RunCalc(well) Then Exit Function
+        q = DoGetNum(MapTag("RATE", "RESULT", wtype), well, ok)
+        b = DoGetNum(MapTag("BHP", "RESULT", wtype), well, okB)
+        If Not (ok And okB) Then Exit Function
+        If q <= 0 Or b <= pRes Then
+            LogLine well, "FRICTION", "", q, "PROSPER gives no injection at this step"
+            Exit Function
+        End If
+        If Abs(q / qm - 1) <= 0.0005 Then
+            BhpAtRate = True
+            Exit Function
+        End If
+        x = qm / Application.Max(1, b + f * (1 - (qm / q) ^ 2) - pRes)
+    Next i
+    LogLine well, "FRICTION", "", q, "Measured rate " & Format$(qm, "0") & " not reached in 12 calculations"
+End Function
+
 ' Row of a well in the table under key row k (column A), 0 = not there.
 Private Function RowOfWell(ByVal ws As Worksheet, ByVal k As Long, ByVal well As String) As Long
     Dim r As Long
@@ -2504,13 +2682,13 @@ Public Sub InstallButtons()
     Next i
     On Error GoTo 0
     macroNames = Array("CreateFilesFromTemplate", "PushInputs", "PullInputs", "RunAtTestIWHP", _
-                       "CalibratePI", "PushCalibrateAll", "WHPSensitivity", "RunOtherDates", "RunSRIT", "RunLimits", "ImportStatusData", "ExtendDateRange")
+                       "CalibratePI", "PushCalibrateAll", "WHPSensitivity", "RunOtherDates", "RunSRIT", "RunLimits", "RunFriction", "ImportStatusData", "ExtendDateRange")
     caps = Array("1   Create files from template", "2   Push inputs  (APPROVED wells)", _
                  "3   Pull inputs  (PROSPER -> Readback)", "4   Run at test IWHP", _
                  "5   Calibrate PI to test rate", "Push + calibrate  (APPROVED, Run = Y)", _
-                 "WHP sensitivity  (selected well)", "PROSPER at other dates  (Run = Y)", "SRIT in PROSPER  (Run = Y)", "Limits in PROSPER  (Run = Y)", "Import status data", "Extend date range to today")
+                 "WHP sensitivity  (selected well)", "PROSPER at other dates  (Run = Y)", "SRIT in PROSPER  (Run = Y)", "Limits in PROSPER  (Run = Y)", "Friction in PROSPER  (Run = Y)", "Import status data", "Extend date range to today")
     colors = Array(RGB(23, 55, 94), RGB(23, 55, 94), RGB(23, 55, 94), RGB(23, 55, 94), RGB(23, 55, 94), _
-                   RGB(15, 118, 110), RGB(124, 58, 237), RGB(124, 58, 237), RGB(124, 58, 237), RGB(124, 58, 237), RGB(71, 85, 105), RGB(71, 85, 105))
+                   RGB(15, 118, 110), RGB(124, 58, 237), RGB(124, 58, 237), RGB(124, 58, 237), RGB(124, 58, 237), RGB(124, 58, 237), RGB(71, 85, 105), RGB(71, 85, 105))
     L = ws.Range("F4").Left
     T = ws.Range("F4").Top
     For i = LBound(macroNames) To UBound(macroNames)
@@ -2535,5 +2713,5 @@ Public Sub InstallButtons()
             .MarginLeft = 12
         End With
     Next i
-    MsgBox "Buttons installed on the Control sheet (RLIC PROSPER link V6).", vbInformation
+    MsgBox "Buttons installed on the Control sheet (RLIC PROSPER link V7).", vbInformation
 End Sub

@@ -8,7 +8,7 @@ def tab(sheet, key, width):
     return [dict(zip(a[k], r)) for r in a[k + 1:] if r[0] != ""]
 
 
-def steps(n): return sorted((r for r in tab("SRIT_Data", "SD_WELL", 32) if r["SD_TEST"] == n), key=lambda r: r["SD_RATE"])
+def steps(n): return sorted((r for r in tab("SRIT_Data", "SD_WELL", 48) if r["SD_TEST"] == n), key=lambda r: r["SD_RATE"])
 def tests(): return {int(r["ST_NO"]): r for r in tab("SRIT_Analysis", "ST_WELL", 37) if isinstance(r["ST_NO"], float)}
 def near(a, b, tol=1e-6): return isinstance(a, float) and abs(a - b) <= tol * max(1, abs(b))
 def step_row(i): return 6 + i

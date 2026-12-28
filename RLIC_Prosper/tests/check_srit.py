@@ -85,7 +85,7 @@ for key, S in E.items():
     R[key] = dict(n=len(used), nfit=len(on), II=1 / b if good else None, P=a if good else None, s=s if good else None, pm=T95[len(on) - 2] * e[0] if good else None,
                   ipm=T95[len(on) - 2] * e[1] / b ** 2 if good else None, brk=brk, last=on[-1], nxt=used[brk] if brk else None, qmax=used[-1][0])
     for x in S: flag[x[4]] = "not used" if not x[3] else "above fracture" if brk and x[0] >= used[brk][0] else "fit"
-sd = table(v["SRIT_Data"], "SD_WELL", 32)
+sd = table(v["SRIT_Data"], "SD_WELL", 48)
 for i, r in enumerate(rows):
     near(f"step {i} status", sd[i]["SD_STATUS"], flag.get(i, "CHECK ROW"))
 ST = [r for r in table(v["SRIT_Analysis"], "ST_WELL", 37) if r["ST_WELL"] and isinstance(r["ST_NO"], (int, float))]
@@ -118,7 +118,7 @@ sel = list(tr.iter_rows(min_row=7, max_row=36, max_col=10, values_only=True)); H
 for i, (d, e) in enumerate(H): near(f"selected {i}", (sel[i][0], round(sel[i][2], 4), round(sel[i][6], 2)), (d, round(e["II"], 4), round(e["P"], 2)))
 near("selected ends", sel[len(H)][0], None)
 # tables only: the chart helper columns and rows hold #N/A on purpose (no point)
-area = (("SRIT_Data", 32, 9999), ("SRIT_Analysis", 37, 9999), ("SRIT_Trend", 21, top + 14))
+area = (("SRIT_Data", 48, 9999), ("SRIT_Analysis", 37, 9999), ("SRIT_Trend", 21, top + 14))
 err = [(nm, c.coordinate) for nm, mc, mr in area for r in v[nm].iter_rows(max_col=mc, max_row=min(mr, v[nm].max_row)) for c in r if isinstance(c.value, str) and c.value[:2] in ("#D", "#V", "#R", "#N")]
 near("formula errors", err[:3], [])
 tI = [R[k]["II"] / truth[k][0] - 1 for k in R if R[k]["II"]]; tP = [R[k]["P"] - truth[k][1] for k in R if R[k]["II"] and not any(x[5] for x in E[k])]

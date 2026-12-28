@@ -1,0 +1,149 @@
+"""Put known faults into a COPY (losses, hidden losses, slow declines, shut-ins, gauges with a known friction) and check Early_Warning and Friction_Match against plain Python.
+Usage: python3 tests/check_watch.py <workbook.xlsx> <filled copy to write.xlsx>
+"""
+import sys, math, os, random, subprocess, statistics as st, datetime as dt
+import numpy as np, openpyxl
+
+SRC, OUT = sys.argv[1:3]
+random.seed(5)
+wb, val = openpyxl.load_workbook(SRC), openpyxl.load_workbook(SRC, data_only=True)
+ks = [c.value for c in val["Wells"][5]]
+WEL = {r[1]: dict(zip(ks, r)) for r in val["Wells"].iter_rows(min_row=6, max_row=20, values_only=True)}
+WROW = {r[1].value: r[0].row for r in val["Wells"].iter_rows(min_row=6, max_row=20)}
+water = [w for w in WEL if "WATER" in WEL[w]["TYPE"]]
+T99 = {4: 4.60409, 5: 4.03214, 6: 3.70743, 7: 3.49948, 8: 3.35539, 9: 3.24984, 10: 3.16927, 11: 3.10581, 12: 3.05454, 13: 3.01228}
+T95 = {1: 12.7062, 2: 4.30265, 3: 3.18245, 4: 2.77645, 5: 2.57058, 6: 2.44691, 7: 2.36462, 8: 2.306, 9: 2.26216, 10: 2.22814, 11: 2.20099}
+
+
+def rho(X): s = X["SAL_PPM"] / 1e4; return 62.368 + .438603 * s + .00160074 * s * s
+def head(X, tvd=None): return rho(X) / 144 * (tvd or X["TVD_PERF"])
+def reyn(q, X, d=None): d = d or X["TBG_ID"]; return 1488 * rho(X) * (q * 5.615 / 86400 / (math.pi / 4 * (d / 12) ** 2)) * (d / 12) / X["MU_W"]
+def ff(q, X, d=None, e=None): d = d or X["TBG_ID"]; return .25 / math.log10((e or X["TBG_ROUGH"]) / (3.7 * d) + 5.74 / reyn(q, X, d) ** .9) ** 2
+def fric(q, X, d=None, e=None):
+    d = d or X["TBG_ID"]; v = q * 5.615 / 86400 / (math.pi / 4 * (d / 12) ** 2)
+    return X["FRIC_MULT"] * ff(q, X, d, e) * (X["MD_PERF"] / (d / 12)) * rho(X) * v * v / (2 * 32.174) / 144
+
+
+# ---- faults in the daily data (rows of Daily_Monitor: 5 = first day)
+dm = wb["Daily_Monitor"]; h3 = {c.value: c.column for c in dm[3] if c.value}; last = max(r for r in range(5, dm.max_row + 1) if isinstance(dm.cell(r, 1).value, dt.datetime))
+def each(w, days, f):
+    for r in range(last - days + 1, last + 1):
+        q, p = dm.cell(r, h3[w]), dm.cell(r, h3[w] + 1)
+        if isinstance(q.value, (int, float)) and isinstance(p.value, (int, float)): q.value, p.value = f(q.value, p.value, last - r)
+def loss(k): return lambda q, p, d: (round(q * k), p)
+def hidden(w, k): X = WEL[w]; return lambda q, p, d: (q, round(p + (p + head(X) - fric(q, X) - X["PRES"]) * (1 / k - 1), 1) if q > 0 else p)
+each("XX-2", 24, loss(.88)); each("XX-11", 80, loss(.85)); each("XX-12", 80, loss(.60)); each("XX-15A", 80, hidden("XX-15A", .88)); each("XX-8B", 45, lambda q, p, d: (0, 0)); each("XX-17", 80, loss(1.15))
+each("XX-1", 520, lambda q, p, d: (round(q * (1 - .055 * (520 - d) / 365.25)), p))
+each("XX-7", 520, lambda q, p, d: (round(q * (1 - .15 * (520 - d) / 365.25)), p))
+for r in range(5, last - 30 * 8): dm.cell(r, h3["XX-16A"]).value = None
+WEL["XX-18"]["PRES"] = 2600; wb["Wells"].cell(WROW["XX-18"], ks.index("PRES") + 1).value = 2600
+wb["Operating_Limits"]["C5"] = .65
+ew, fm = wb["Early_Warning"], wb["Friction_Match"]
+def key_row(ws, key): return next(c.row for c in ws["A"] if c.value == key)
+ke, kf = key_row(ew, "EW_WELL"), key_row(fm, "FM_WELL")
+ew.cell(ke + 1 + water.index("XX-9"), 3).value = 60
+# ---- step-rate tests: (well, tests, rates, true friction ratio, noise, gauge offset, gauge TVD, gauge?)
+CAMP = [("XX-2", 3, [3000, 4500, 6000, 7500, 9000], [1.4] * 3, 1.0, 5, None), ("XX-11", 3, [3000, 4500, 6000, 7500, 9000], [1.0] * 3, 1.0, -4, None), ("XX-12", 1, [3000, 3400, 3800, 4200], [1.2], 4.0, 0, None),
+        ("XX-15A", 1, [4000, 8000], [1.3], .5, 0, None), ("XX-7", 2, [3000, 5000, 7000, 9000, 10500], [.5] * 2, .5, 0, None), ("XX-17", 2, [3000, 4500, 6000, 7500, 9000], [1.6] * 2, 1.0, -30, 3500),
+        ("XX-9", 4, [3000, 5000, 7000, 9000], [1.0, 1.0, 1.5, 1.5], .8, 2, None), ("XX-10", 6, [3000, 4500, 6000, 7500, 9000], None, 1.0, 0, None)]
+sd = wb["SRIT_Data"]; sk = [sd.cell(5, c).value for c in range(1, 60)]; col = {k: i + 1 for i, k in enumerate(sk) if k}; r, G, PT = 16, {}, {}
+for w, nt, qs, F, noise, off, gt in CAMP:
+    X = WEL[w]
+    for t in range(nt):
+        day = dt.datetime(2022, 2, 1) + dt.timedelta(270 * t); pres = 1850 + 25 * t; g0 = off + (3 * t if nt > 1 else 0)
+        for k, q in enumerate(qs):
+            pw = pres + q / 22; true = (F[t] if F else 1) * fric(q, X); whp = round(pw - head(X) + true, 2); full = whp + head(X) - true
+            g = round(whp + head(X, gt) - true * (gt or X["TVD_PERF"]) / X["TVD_PERF"] - g0 + random.gauss(0, noise), 2) if F else None
+            for key, v_ in (("SD_WELL", w), ("SD_DATE", day), ("SD_STEP", k + 1), ("SD_RATE", q), ("SD_WHP", whp), ("SD_WHT", 90), ("SD_BHP", g), ("SD_USE", "Y"), ("SD_GTVD", gt)): sd.cell(r, col[key]).value = v_
+            r += 1
+            if g is not None: G.setdefault(w, []).append((day, q, fric(q, X) * (gt or X["TVD_PERF"]) / X["TVD_PERF"], whp + head(X, gt) - g))
+            else: PT.setdefault(w, {}).setdefault(day, []).append((q, whp + head(X) - fric(q, X)))
+frm = dt.datetime(2023, 6, 1); fm.cell(kf + 1 + water.index("XX-9"), 3).value = frm; G["XX-9"] = [x for x in G["XX-9"] if x[0] >= frm]
+wb["Control"]["C18"] = "XX-2"
+wb.save(OUT)
+tmp = OUT + ".d"; os.makedirs(tmp, exist_ok=True)
+subprocess.run(["soffice", "--headless", "--norestore", f"-env:UserInstallation=file://{tmp}/prof", "--convert-to", "xlsx", "--outdir", tmp, OUT], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+v = openpyxl.load_workbook(os.path.join(tmp, os.path.basename(OUT)), data_only=True)
+def keyed(ws, top, width): kk = [ws.cell(top, c).value for c in range(1, width + 1)]; return {q[0]: dict(zip(kk, q)) for q in ws.iter_rows(min_row=top + 1, max_row=top + 13, max_col=width, values_only=True)}
+E, M = keyed(v["Early_Warning"], ke, 29), keyed(v["Friction_Match"], kf, 35)
+bad, n = [], 0
+def near(what, got, exp, rel=1e-5, abs_=1e-6):
+    global n; n += 1
+    ok = got in (None, "") if exp is None else abs(got - exp) <= max(abs_, rel * abs(exp)) if isinstance(exp, (int, float)) and isinstance(got, (int, float)) else got == exp
+    if not ok: bad.append((what, got, exp))
+
+
+# ---------------------------------------------------------------- Early_Warning
+D = v["Daily_Monitor"]; h4 = [c.value for c in D[4]]; end = v["Early_Warning"]["C5"].value; near("last day", end, D.cell(last, 1).value)
+cal = {q[0]: q for q in v["Calibration"].iter_rows(min_row=6, max_row=20, values_only=True)}; ck = [c.value for c in v["Calibration"][5]]
+O = {q[0]: dict(zip([c.value for c in v["Operating_Limits"][13]], q)) for q in v["Operating_Limits"].iter_rows(min_row=14, max_row=28, values_only=True)}
+WANT = {"XX-2": "WATCH", "XX-11": "ALARM", "XX-12": "ALARM", "XX-15A": "ALARM", "XX-7": "ALARM", "XX-1": "DECLINING", "XX-8B": "NO RECENT DATA", "XX-17": "II UP", "XX-16A": "TOO LITTLE HISTORY", "XX-18": "NO MODEL"}
+okd = {}
+for w in water:
+    X, e = WEL[w], E[w]; c0 = h3[w]; cc = {h4[c - 1]: c for c in range(c0, c0 + 11) if h4[c - 1]}
+    day = [(q[0], q[cc["Rate"] - 1], q[cc["IWHP"] - 1], q[cc["Pressure"] - 1], q[cc["QC"] - 1]) for q in D.iter_rows(min_row=5, max_row=last, values_only=True)]
+    med = st.median(q for _, q, p, *_r in day if isinstance(q, (int, float)) and q > 0) if False else dict(zip(ck, cal[w]))["MED_RATE"]
+    K = fric(med, X) / med ** 2; slope, src = 0.0, "constant"
+    if w == "XX-9": slope, src = 60.0, "your value"
+    if w in PT:
+        P = []
+        for d_, L in PT[w].items(): b, a = np.polyfit([q for q, _ in L], [p for _, p in L], 1); P.append((d_.toordinal(), a))
+        x, y = np.array(P).T; b, a = np.polyfit(x, y, 1); s = math.sqrt(((y - a - b * x) ** 2).sum() / (len(x) - 2)); clear = abs(b) > T95[len(x) - 2] * s / math.sqrt(((x - x.mean()) ** 2).sum())
+        if clear: slope, src = b * 365.25, "SRITs"
+    near(f"{w} pressure change", e["EW_PU"], slope, 1e-4, 1e-3); near(f"{w} pressure source", e["EW_PS"], src)
+    II, R, H, Mid, N = [], [], [], [], []
+    for k in range(15):
+        hi = end - dt.timedelta(30 * k); L = [z for z in day if hi - dt.timedelta(30) < z[0] <= hi and z[3] == "VALID"]; N.append(len(L)); Mid.append((hi - dt.timedelta(15)).toordinal())
+        if len(L) >= 10:
+            II.append(st.median(q / (p + head(X) - K * q * q - X["PRES"] - slope / 365.25 * (d - X["CAL_END"]).days) for d, q, p, *_ in L)); R.append(st.median(z[1] for z in L)); H.append(st.median(z[2] for z in L))
+        else: II.append(None); R.append(None); H.append(None)
+        if k < 2: okd.setdefault(w, []).append((len(L), sum(z[4] == "OK" for z in L)))
+    near(f"{w} valid days", e["EW_DAYS"], N[0]); near(f"{w} latest II", e["EW_II"], II[0])
+    if w in WANT: near(f"{w} status", e["EW_STATUS"], WANT[w])
+    ref = [(Mid[k], II[k], R[k], H[k]) for k in range(3, 15) if II[k] is not None]; m = len(ref); near(f"{w} reference points", e["EW_N"], m)
+    if m < 6 or w == "XX-18": continue
+    x, y = np.array([z[0] for z in ref], float), np.array([z[1] for z in ref]); b, a = np.polyfit(x - x.mean(), y, 1); s = math.sqrt(((y - a - b * (x - x.mean())) ** 2).sum() / (m - 2)); lim = max(.05, T99[m - 2] * s * math.sqrt(1 + 1 / m) / y.mean())
+    near(f"{w} reference", e["EW_REF"], y.mean()); near(f"{w} limit", e["EW_LIM"], lim); slow = -b > T99[m - 2] * s / math.sqrt(((x - x.mean()) ** 2).sum()); near(f"{w} reference falling", e["EW_RT"], "YES" if slow else "no")
+    al = [(Mid[k], II[k]) for k in range(15) if II[k] is not None]; X1, Y1 = np.array([z[0] for z in al], float), np.array([z[1] for z in al]); b, a = np.polyfit(X1 - X1.mean(), Y1, 1); s = math.sqrt(((Y1 - a - b * (X1 - X1.mean())) ** 2).sum() / (len(al) - 2))
+    yr = b * 365.25 / Y1.mean(); clear = abs(b) > T99[len(al) - 2] * s / math.sqrt(((X1 - X1.mean()) ** 2).sum()) and abs(yr) >= .05
+    near(f"{w} per year", e["EW_TR"], yr, 1e-4, 1e-6); near(f"{w} clear", e["EW_TRC"], "YES" if clear else "no")
+    if II[0] is None: continue
+    ch, c1 = II[0] / y.mean() - 1, II[1] / y.mean() - 1 if II[1] else None
+    near(f"{w} change", e["EW_CH"], ch); near(f"{w} change before", e["EW_CH1"], c1); near(f"{w} rate change", e["EW_DQ"], R[0] / np.mean([z[2] for z in ref]) - 1); near(f"{w} IWHP change", e["EW_DP"], H[0] - np.mean([z[3] for z in ref]))
+    near(f"{w} status rule", e["EW_STATUS"], ("ALARM" if c1 is not None and c1 < -lim else "WATCH") if ch < -lim else "DECLINING" if clear and b < 0 else "II UP" if ch > lim else "STABLE")
+    pn = X["PRES"] + slope / 365.25 * ((end - X["CAL_END"]).days - 15); room = min(O[w]["OL_HLIM"] + head(X) - K * R[0] ** 2, O[w]["OL_GLIM"]) - pn; near(f"{w} pressure now", e["EW_PN"], pn, abs_=.01)
+    near(f"{w} months", e["EW_MON"], max(0, (II[0] - R[0] / room) / -b / 30.4375) if clear and b < 0 and (slow or ch >= -lim) else None, 1e-4)
+near("no time stored as text", [(ws.title, c.coordinate) for ws in val.worksheets for q in ws.iter_rows() for c in q if c.value == "00:00:00"][:3], [])
+near("hidden loss is called hidden", "hidden in the rate" in E["XX-15A"]["EW_DO"] and "IWHP is up" in E["XX-15A"]["EW_DO"], True); near("a slow decline is called slow", "slow decline of" in E["XX-7"]["EW_DO"] and "limit (maximum IWHP) in about" in E["XX-7"]["EW_DO"] and "slow" not in E["XX-11"]["EW_DO"] and E["XX-11"]["EW_MON"] in (None, ""), True); near("open loss is not", "rate down" in E["XX-11"]["EW_DO"], True)
+print(f"  XX-12 lost 40 %: valid / QC = OK days in its last two points: {okd['XX-12']}"); near("the QC would have hidden XX-12", okd["XX-12"][0][0] >= 25 and okd["XX-12"][0][1] < 10, True)
+
+# ---------------------------------------------------------------- Friction_Match
+WANTF = {"XX-2": "CHANGE", "XX-11": "AGREES", "XX-12": "WEAK", "XX-15A": "TOO FEW POINTS", "XX-7": "CHECK DATA", "XX-17": "CHANGE", "XX-9": "CHANGE"}
+TRUE = {"XX-2": 1.4, "XX-11": 1.0, "XX-7": .5, "XX-17": 1.6, "XX-9": 1.5}
+for w in water:
+    X, f = WEL[w], M[w]; near(f"{w} friction status", f["FM_STATUS"], WANTF.get(w, "NO GAUGE DATA")); P = G.get(w, []); near(f"{w} gauge points", f["FM_N"], len(P))
+    if not P: continue
+    days = sorted({z[0] for z in P}); near(f"{w} gauge tests", f["FM_G"], len(days)); df = len(P) - len(days) - 1; near(f"{w} highest rate", f["FM_QMAX"], max(z[1] for z in P))
+    if df < 1: near(f"{w} no ratio", f["FM_F"], None); continue
+    A = np.array([[z[2]] + [float(z[0] == d) for d in days] for z in P]); y = np.array([z[3] for z in P]); beta, *_ = np.linalg.lstsq(A, y, rcond=None); res = y - A @ beta; s = math.sqrt((res ** 2).sum() / df); pm = T95[df] * s * math.sqrt(np.linalg.inv(A.T @ A)[0, 0]); F = beta[0]
+    near(f"{w} friction ratio", f["FM_F"], F); near(f"{w} +-", f["FM_PM"], pm, 1e-4); near(f"{w} scatter", f["FM_S"], s, 1e-4); near(f"{w} head", f["FM_C"], np.mean(y - F * A[:, 0]), abs_=1e-4)
+    if w in TRUE: near(f"{w} truth within +-", abs(F - TRUE[w]) <= 2 * pm, True); print(f"  {w}: friction put in {TRUE[w]}, found {F:.3f} +- {pm:.3f}; roughness {f['FM_E1'] if isinstance(f['FM_E1'], str) else round(f['FM_E1'], 5)}, or ID {f['FM_D1']:.3f} in")
+    qm = max(z[1] for z in P); target = F * X["FRIC_MULT"] * ff(qm, X)
+    if isinstance(f["FM_E1"], float): near(f"{w} roughness reproduces the friction", ff(qm, X, e=f["FM_E1"]), target, 1e-6)
+    else: near(f"{w} no roughness can fit", target < ff(qm, X, e=1e-12), True)
+    near(f"{w} ID reproduces the friction", fric(qm, X, d=f["FM_D1"]), F * fric(qm, X), 1e-3)
+    c = dict(zip(ck, cal[w])); near(f"{w} friction matched", f["FM_P1"], F * c["DPF"]); near(f"{w} II matched", f["FM_I1"], c["TEST_RATE"] / (c["PWF_TEST"] + c["DPF"] * (1 - F) - X["PRES"]))
+near("head difference reported", "Head " in M["XX-17"]["FM_DO"] and "psi too low" in M["XX-17"]["FM_DO"] and "Head " not in M["XX-2"]["FM_DO"], True)
+# charts of the selected well (XX-2): measured points and friction test by test
+F_ = v["Friction_Match"]; pf = next(r for r in range(1, 80) if F_.cell(r, 47).value == "Measured friction") + 1; g2 = sorted(G["XX-2"], key=lambda z: (z[0], z[1])); mean = {d: (np.mean([z[2] for z in g2 if z[0] == d]), np.mean([z[3] for z in g2 if z[0] == d])) for d in {z[0] for z in g2}}
+for i, z in enumerate(g2): near(f"chart point {i}", F_.cell(pf + i, 47).value, z[3] - mean[z[0]][1] + M["XX-2"]["FM_F"] * mean[z[0]][0], 1e-4); near(f"chart rate {i}", F_.cell(pf + i, 46).value, z[1])
+near("no more points", F_.cell(pf + len(g2), 47).value, "#N/A")
+one = [F_.cell(pf + i, 52).value for i in range(3)]; near("friction of each test", all(abs(x - 1.4) < .1 for x in one), True)
+err = [(nm, c.coordinate) for nm, mc, mr in (("Early_Warning", 29, ke + 16), ("Friction_Match", 35, kf + 16), ("SRIT_Data", 48, 9999)) for q in v[nm].iter_rows(max_col=mc, max_row=min(mr, v[nm].max_row)) for c in q if isinstance(c.value, str) and c.value[:2] in ("#D", "#V", "#R", "#N")]
+near("formula errors", err[:3], [])
+for w in water: print(f"  {w:7}{E[w]['EW_STATUS']:19}{E[w]['EW_DO']}")
+for w in water:
+    if w in G: print(f"  {w:7}{M[w]['FM_STATUS']:19}{M[w]['FM_DO']}")
+for b in bad[:20]: print("  DIFF", b)
+print(f"check_watch: {n} values compared, {len(bad)} different")
+sys.exit(1 if bad else 0)

@@ -26,7 +26,7 @@ run("PullInputs")                                  # .Out files still hold their
 ic = input_check()
 check("input check: file values that differ from Excel are flagged before approval",
       ic["XX-1"]["Reservoir pressure"] == "DIFFERENT" and ic["XX-1"]["Survey TVD"] == "DIFFERENT" and ic["XX-1"]["Tubing ID"] == "same"
-      and ic["XX-1"]["Roughness"] == "FAILED" and str(ic["XX-1"]["Result"]).endswith("DIFFERENT"), ic["XX-1"])
+      and ic["XX-1"]["Roughness"] == "same" and ic["XX-1"]["Tubing depth"] == "FAILED" and str(ic["XX-1"]["Result"]).endswith("DIFFERENT"), ic["XX-1"])
 approve_all()
 n_log = len(logrows())
 run("PushInputs")

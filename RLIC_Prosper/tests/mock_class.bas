@@ -48,6 +48,7 @@ Private Sub Defaults()
     SetKV "PROSPER.SIN.EQP.Devn.Data[1].Tvd", "4100"
     SetKV "PROSPER.SIN.EQP.Down.Data[1].TID", "3.958"
     SetKV "PROSPER.ANL.SYS.Pres", "500"
+    SetKV "PROSPER.SIN.EQP.Down.Data[1].TIR", "0.0006"
     SetKV "PROSPER.OUT.SYS.Results[0].Sol.Text", "No Solution"
 End Sub
 Public Function SetValue(ByVal tag As Variant, ByVal v As Variant) As Long
@@ -126,6 +127,10 @@ Private Sub DoCalc()
     whp = Val(GetKV("PROSPER.ANL.SYS.Pres"))
     ph = 63.9227 / 144 * Val(GetKV("PROSPER.SIN.EQP.Devn.Data[1].Tvd"))
     k = 0.0000009
+    ' friction follows the roughness (Swamee-Jain at Re = 300,000); 0.0000009 at 0.0006 in
+    Dim e As Double
+    e = Val(GetKV("PROSPER.SIN.EQP.Down.Data[1].TIR"))
+    If e <> 0.0006 And e > 0 Then k = k * (Log(0.0006 / 14.6446 + 5.74 / 300000 ^ 0.9) / Log(e / 14.6446 + 5.74 / 300000 ^ 0.9)) ^ 2
     a = whp + ph - pres
     If a <= 0 Then
         q = 0

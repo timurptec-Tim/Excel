@@ -126,7 +126,7 @@ def approve_all():
     setc("Control", "C25", FILES + "/TEMPLATE_GAS.Out")
 
 
-NEW_SHEETS = ("Well_Summary", "Comparison", "What_If", "Date_Check", "Calibration_History", "SRIT_Analysis", "Operating_Limits", "Stimulation")
+NEW_SHEETS = ("Well_Summary", "Comparison", "What_If", "Date_Check", "Calibration_History", "SRIT_Analysis", "Operating_Limits", "Stimulation", "Early_Warning", "Friction_Match")
 
 
 def input_check():

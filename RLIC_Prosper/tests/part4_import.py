@@ -50,6 +50,8 @@ b6_ = cell("Operating_Limits", "C6"); setc("Operating_Limits", "C6", 499); doc.c
 raw_ = rows("Daily_Monitor", f"A5:C{last}"); hot = [r[0] for r in raw_ if isinstance(r[1], float) and r[1] > 0 and isinstance(r[2], float) and r[2] > 499]
 check("Operating_Limits: violation days cover the imported dates", f"${last}" in formula("Operating_Limits", "X14") and rows("Operating_Limits", "X14:X14")[0][0] == len(hot) and rows("Operating_Limits", "Z14:Z14")[0][0] == max(hot), (formula("Operating_Limits", "X14"), rows("Operating_Limits", "X14:Z14"), len(hot)))
 setc("Operating_Limits", "C6", b6_ or ""); doc.calculateAll()
+ew_ = rows("Early_Warning", "A14:AC15"); ew_ = dict(zip(ew_[0], ew_[1])); pr_ = dmcol("XX-1", "Pressure"); dd_ = rows("Daily_Monitor", f"A5:A{last}"); vv_ = rows("Daily_Monitor", f"{pr_}5:{pr_}{last}"); e5_ = cell("Early_Warning", "C5")
+check("Early_Warning: the latest point covers the imported days", e5_ == max(r[16] for r in rows("Well_Summary", "A5:Q17") if isinstance(r[16], float)) and e5_ > dm0[-1][0] and ew_["EW_DAYS"] == sum(e5_ - 30 < d[0] <= e5_ and x[0] == "VALID" for d, x in zip(dd_, vv_)), (e5_, dm0[-1][0], ew_["EW_DAYS"]))
 P = rows("Plot", f"A{last}:H{last}")[0]
 check("BUG-12 Plot extended (date, actual rate)", P[0] == A[1][0] and P[1] == 7000, P)
 check("BUG-12 no formula errors in extended Daily_Monitor", errors_in("Daily_Monitor", f"A5:FZ{last}") == "", errors_in("Daily_Monitor", f"A5:FZ{last}")[:200])
@@ -142,11 +144,12 @@ doc.calculateAll()
 got = rows("Daily_Monitor", "E5:G13")
 check("V2-09 RLIC day rules: status / pressure / QC for every rule row", [tuple(g) for g in got] == [e for _, e in rule_cases], [(tuple(g), e) for g, (_, e) in zip(got, rule_cases) if tuple(g) != e])
 rng.setDataArray(b0); doc.calculateAll()
-# SRIT_Analysis and Operating_Limits: the tables end at AK / AP; the chart points to the right of them are #N/A on purpose (no point)
-AREA = {"SRIT_Analysis": "A1:AK1300", "Operating_Limits": "A1:AP1300"}
+# SRIT_Analysis and Operating_Limits: the tables end at AK / AQ, those of Early_Warning and Friction_Match at AC31 / AI28; the chart points to the right of them are #N/A on purpose (no point)
+AREA = {"SRIT_Analysis": "A1:AK1300", "Operating_Limits": "A1:AQ1300", "Early_Warning": "A1:AC31", "Friction_Match": "A1:AI28"}
 errs = {sh: errors_in(sh, AREA.get(sh, "A1:FZ1300"))[:120] for sh in ("Control", "Wells", "Daily_Monitor", "Calibration", "Sensitivity", "Prosper_Results", "Prosper_Readback") + NEW_SHEETS}
+inner_ = {"working tables": errors_in("Early_Warning", "A100:AO208")}
 print("   chart points left empty on purpose:", {sh: errors_in(sh, "A1:FZ1300")[:160] for sh in AREA})
-check("no formula errors anywhere (except empty chart points)", not any(errs.values()), {k: v for k, v in errs.items() if v})
+check("no formula errors anywhere (except empty chart points)", not any(errs.values()) and not any(inner_.values()), {k: v for k, v in list(errs.items()) + list(inner_.items()) if v})
 wset("XX-1", "PRES", 2150); doc.calculateAll()
 wr_ = next(i for i, r_ in enumerate(rows("What_If", "A24:A40"), 24) if r_[0] == "XX-1")
 wv = rows("What_If", f"A{wr_}:Q{wr_}")[0]
