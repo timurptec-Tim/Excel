@@ -1,7 +1,7 @@
 Attribute VB_Name = "RLIC_Prosper_Link"
 '==============================================================================
 ' RLIC injector well model  -  Excel <-> PROSPER link via Petex OpenServer
-' Version V5 (SRIT analysis in PROSPER, 27-Dec-2026)
+' Version V6 (operating limits and stimulation in PROSPER, 28-Dec-2026)
 '
 ' Import into RLIC_Prosper_Well_Model (saved as .xlsm):
 '   Alt+F11 > File > Import File > RLIC_Prosper_Link.bas, then run InstallButtons.
@@ -25,6 +25,8 @@ Attribute VB_Name = "RLIC_Prosper_Link"
 '                             every window on Date_Check (never saves)
 '   RunSRIT                 - runs PROSPER at every step of the step-rate tests, with today's
 '                             model and with the II and reservoir pressure of the test (never saves)
+'   RunLimits               - searches in PROSPER for the highest IWHP that respects the limits typed on
+'                             Operating_Limits, with today's PI and with the PI after a job (never saves)
 '   ImportStatusData        - loads an RLIC status workbook into Daily_Monitor (extends the dates)
 '   ExtendDateRange         - adds empty days to Daily_Monitor / Plot up to today
 '
@@ -70,6 +72,8 @@ Private Const SH_DATES As String = "Date_Check"
 Private Const SH_HIST As String = "Calibration_History"
 Private Const SH_SD As String = "SRIT_Data"
 Private Const SH_SA As String = "SRIT_Analysis"
+Private Const SH_OL As String = "Operating_Limits"
+Private Const SH_SM As String = "Stimulation"
 Private gCalOutcome As String              ' outcome of the last calibration ("" = not started)
 Private gCalPi As Double                   ' its accepted or best trial PI
 Private gCalBefore As Double               ' PI in PROSPER memory before it
@@ -1870,6 +1874,237 @@ Private Function SritPass(ByVal sd As Worksheet, ByVal kD As Long, ByVal lastD A
     Next r
 End Function
 
+' For every well with RUN = Y and typed limits: the highest IWHP at which PROSPER stays within
+' the maximum IWHP, the allowed BHP and the rate limit. Pass 1 uses today's model, pass 2 (water
+' injectors with something to gain on Stimulation) the PI after the job. The PI is put back
+' and read back. Nothing is saved.
+Public Sub RunLimits()
+    Const T As String = "Limits in PROSPER"
+    Dim wl As Worksheet, ws As Worksheet, w As Variant, well As String, wtype As String, kO As Long, kS As Long, r As Long, rs As Long
+    Dim hMax As Variant, gLim As Variant, qLim As Variant, ratio As Variant, whpTag As String, rateTag As String, bhpTag As String, piTag As String
+    Dim q As Double, b As Double, h As Double, pi0 As Double, by As String, msg As String, stopMsg As String, ok As Boolean, nRun As Long
+    If Not StartMacro(T) Then Exit Sub
+    On Error GoTo fail
+    Set wl = ThisWorkbook.Worksheets(SH_OL)
+    Set ws = ThisWorkbook.Worksheets(SH_SM)
+    kO = KeyRowOf(wl, "OL_WELL")
+    kS = KeyRowOf(ws, "SM_WELL")
+    If kO = 0 Or kS = 0 Then
+        LogLine "", "LIMITS", SH_OL, "", "Key rows OL_WELL / SM_WELL not found in column A"
+    ElseIf Connect() Then
+        For Each w In RunWells()
+            If gAbort Then Exit For
+            well = CStr(w)
+            r = RowOfWell(wl, kO, well)
+            rs = RowOfWell(ws, kS, well)
+            If r > 0 Then ClearLimitRun wl, r, kO, "OL_PH,OL_PQ,OL_PB,OL_PBY,OL_RUN,OL_TIME,OL_SIG"
+            If rs > 0 Then ClearLimitRun ws, rs, kS, "SM_PH,SM_PQ,SM_RUN,SM_TIME,SM_SIG"
+            If r = 0 Then
+                LogLine well, "LIMITS", SH_OL, "", "WARN: well not on Operating_Limits - skipped"
+            Else
+                hMax = wl.Cells(r, ColOf(wl, kO, "OL_HLIM")).Value
+                gLim = wl.Cells(r, ColOf(wl, kO, "OL_GLIM")).Value
+                qLim = wl.Cells(r, ColOf(wl, kO, "OL_QLIM")).Value
+                If Not (IsNum(hMax) And IsNum(gLim)) Then
+                    LogLine well, "LIMITS", SH_OL, "", "WARN: fracture gradient or maximum IWHP not typed - skipped"
+                Else
+                    SetStatus T & ": " & well
+                    nRun = nRun + 1
+                    stopMsg = ""
+                    wtype = WellType(well)
+                    whpTag = MapTag("IWHP", "RUN", wtype)
+                    rateTag = MapTag("RATE", "RESULT", wtype)
+                    bhpTag = MapTag("BHP", "RESULT", wtype)
+                    piTag = MapTag(Ctl(12), "PUSH", wtype)
+                    wl.Cells(r, ColOf(wl, kO, "OL_SIG")).Value = SafeStr(wl.Cells(r, ColOf(wl, kO, "OL_SIGNOW")).Value)
+                    wl.Cells(r, ColOf(wl, kO, "OL_TIME")).Value = Now
+                    wl.Cells(r, ColOf(wl, kO, "OL_RUN")).Value = "Stopped: run not finished"
+                    If Len(whpTag) = 0 Or Len(rateTag) = 0 Or Len(bhpTag) = 0 Then
+                        stopMsg = "no active IWHP, RATE or BHP tag in Prosper_Map"
+                    ElseIf Not PrepareWell(well) Then
+                        stopMsg = PrepFailMsg()
+                    ElseIf Not UseCalibratedPI(well) Then
+                        stopMsg = "calibrated PI could not be set"
+                    ElseIf Not ApplyMap("RUN", well, "IWHP") Then
+                        stopMsg = "run conditions other than IWHP (temperature) could not be set"
+                    ElseIf Not FindAllowed(well, whpTag, rateTag, bhpTag, wl.Cells(r, ColOf(wl, kO, "OL_H")).Value, CDbl(hMax), CDbl(gLim), qLim, h, q, b, by, msg) Then
+                        stopMsg = msg
+                    End If
+                    If Len(stopMsg) > 0 Then
+                        LogLine well, "LIMITS", "", "", "Stopped: " & stopMsg
+                        msg = "Stopped: " & stopMsg
+                    Else
+                        If by = "rate" Then by = RateLimitName(wl, r, kO, qLim)
+                        wl.Cells(r, ColOf(wl, kO, "OL_PH")).Value = h
+                        wl.Cells(r, ColOf(wl, kO, "OL_PQ")).Value = q
+                        wl.Cells(r, ColOf(wl, kO, "OL_PB")).Value = b
+                        wl.Cells(r, ColOf(wl, kO, "OL_PBY")).Value = by
+                    End If
+                    wl.Cells(r, ColOf(wl, kO, "OL_RUN")).Value = msg
+                    ' pass 2: the PI after the job
+                    If rs > 0 And Not gAbort Then
+                        ratio = ws.Cells(rs, ColOf(ws, kS, "SM_R")).Value
+                        ok = IsNum(ratio)
+                        If ok Then ok = (ratio > 1)
+                        If ok Then
+                            ws.Cells(rs, ColOf(ws, kS, "SM_SIG")).Value = SafeStr(ws.Cells(rs, ColOf(ws, kS, "SM_SIGNOW")).Value)
+                            ws.Cells(rs, ColOf(ws, kS, "SM_TIME")).Value = Now
+                            If Len(stopMsg) > 0 Then
+                                msg = "Stopped: " & stopMsg
+                            ElseIf Len(piTag) = 0 Then
+                                msg = "Stopped: no active PI tag in Prosper_Map"
+                            Else
+                                pi0 = DoGetNum(piTag, well, ok)
+                                If Not ok Then
+                                    msg = "Stopped: PI in PROSPER could not be read, so it could not be put back"
+                                ElseIf Not DoSet(piTag, pi0 * ratio, well) Then
+                                    msg = "Stopped: PI after the job could not be set"
+                                ElseIf FindAllowed(well, whpTag, rateTag, bhpTag, h, CDbl(hMax), CDbl(gLim), qLim, h, q, b, by, msg) Then
+                                    ws.Cells(rs, ColOf(ws, kS, "SM_PH")).Value = h
+                                    ws.Cells(rs, ColOf(ws, kS, "SM_PQ")).Value = q
+                                Else
+                                    msg = "Stopped: " & msg
+                                End If
+                                If ok Then
+                                    If Not PutBack(piTag, pi0, well) Then
+                                        LogLine well, "LIMITS", piTag, pi0, "PI could not be put back - PROSPER memory holds the PI after the job"
+                                        ws.Cells(rs, ColOf(ws, kS, "SM_PH")).ClearContents
+                                        ws.Cells(rs, ColOf(ws, kS, "SM_PQ")).ClearContents
+                                        msg = "Stopped: PI could not be put back in PROSPER memory (nothing was saved)"
+                                    End If
+                                End If
+                            End If
+                            ws.Cells(rs, ColOf(ws, kS, "SM_RUN")).Value = msg
+                        End If
+                    End If
+                End If
+            End If
+        Next w
+        If nRun = 0 And Not gAbort Then LogLine "", "LIMITS", SH_OL, "", "WARN: no well with RUN = Y has both limits typed - nothing to run"
+    End If
+done:
+    EndMacro T
+    Exit Sub
+fail:
+    RuntimeFail T
+    Resume done
+End Sub
+
+' Highest IWHP (up to hMax) at which PROSPER keeps BHP <= gLim and rate <= qLim, with the model now in memory.
+' Only points that were calculated and respect every limit are returned, so the answer is never above a limit.
+Private Function FindAllowed(ByVal well As String, ByVal whpTag As String, ByVal rateTag As String, ByVal bhpTag As String, ByVal hStart As Variant, _
+                             ByVal hMax As Double, ByVal gLim As Double, ByVal qLim As Variant, ByRef h As Double, ByRef q As Double, ByRef b As Double, _
+                             ByRef by As String, ByRef msg As String) As Boolean
+    Dim lo As Double, hi As Double, vLo As Double, vHi As Double, x As Double, qx As Double, bx As Double, v As Double, i As Long, n As Long, f As Double
+    n = 1
+    If Not LimitPoint(well, whpTag, rateTag, bhpTag, hMax, gLim, qLim, q, b, v, by) Then
+        msg = "no PROSPER result at the maximum IWHP - see Log"
+        Exit Function
+    End If
+    If v <= 0 Then
+        h = hMax
+        by = "maximum IWHP"
+        msg = n & " calculation(s)"
+        FindAllowed = True
+        Exit Function
+    End If
+    hi = hMax: vHi = v
+    ' a lower IWHP that respects the limits
+    lo = hMax / 2
+    If IsNum(hStart) Then
+        If hStart > 0 And hStart < hMax Then lo = hStart
+    End If
+    Do
+        n = n + 1
+        If Not LimitPoint(well, whpTag, rateTag, bhpTag, lo, gLim, qLim, qx, bx, v, by) Then
+            msg = "no PROSPER result at IWHP " & Format$(lo, "0") & " - see Log"
+            Exit Function
+        End If
+        If v <= 0 Then Exit Do
+        hi = lo: vHi = v
+        If lo <= 0 Then
+            msg = "above the limits even without wellhead pressure"
+            Exit Function
+        End If
+        lo = lo - 150
+        If lo < 0 Then lo = 0
+    Loop
+    vLo = v: h = lo: q = qx: b = bx
+    ' close in from both sides; each new point lies on the straight line between them, slightly on the safe side
+    For i = 1 To 15
+        If hi - lo <= 0.5 Or vLo >= -0.5 Then Exit For
+        f = (-vLo - 0.2) / (vHi - vLo)
+        If f < 0.02 Then f = 0.02
+        If f > 0.98 Then f = 0.98
+        If i Mod 4 = 0 Then f = 0.5
+        x = lo + f * (hi - lo)
+        n = n + 1
+        If Not LimitPoint(well, whpTag, rateTag, bhpTag, x, gLim, qLim, qx, bx, v, by) Then
+            msg = "no PROSPER result at IWHP " & Format$(x, "0") & " - see Log"
+            Exit Function
+        End If
+        If v <= 0 Then
+            lo = x: vLo = v
+            h = x: q = qx: b = bx
+        Else
+            hi = x: vHi = v
+        End If
+    Next i
+    msg = n & " calculation(s)"
+    FindAllowed = True
+End Function
+
+' One PROSPER point. v = distance above the nearest limit: psi for the BHP, 0.1 % for the rate; negative = within both.
+Private Function LimitPoint(ByVal well As String, ByVal whpTag As String, ByVal rateTag As String, ByVal bhpTag As String, ByVal h As Double, _
+                            ByVal gLim As Double, ByVal qLim As Variant, ByRef q As Double, ByRef b As Double, ByRef v As Double, ByRef by As String) As Boolean
+    Dim ok As Boolean, okB As Boolean, vq As Double, hasQ As Boolean
+    If gAbort Then Exit Function
+    If Not DoSet(whpTag, h, well) Then Exit Function
+    If Not RunCalc(well) Then Exit Function
+    q = DoGetNum(rateTag, well, ok)
+    b = DoGetNum(bhpTag, well, okB)
+    If Not (ok And okB) Then Exit Function
+    v = b - gLim
+    by = "fracture"
+    hasQ = IsNum(qLim)
+    If hasQ Then hasQ = (qLim > 0)
+    If hasQ Then
+        vq = (q / qLim - 1) * 1000
+        If vq > v Then
+            v = vq
+            by = "rate"
+        End If
+    End If
+    LimitPoint = True
+End Function
+
+Private Function RateLimitName(ByVal wl As Worksheet, ByVal r As Long, ByVal kO As Long, ByVal qLim As Variant) As String
+    Dim x As Variant
+    RateLimitName = "velocity"
+    x = wl.Cells(r, ColOf(wl, kO, "OL_QMAX")).Value
+    If IsNum(x) Then
+        If Abs(x - qLim) < 0.000001 Then RateLimitName = "maximum rate"
+    End If
+End Function
+
+' Row of a well in the table under key row k (column A), 0 = not there.
+Private Function RowOfWell(ByVal ws As Worksheet, ByVal k As Long, ByVal well As String) As Long
+    Dim r As Long
+    For r = k + 1 To k + 60
+        If SafeStr(ws.Cells(r, 1).Value) = well Then
+            RowOfWell = r
+            Exit Function
+        End If
+    Next r
+End Function
+
+Private Sub ClearLimitRun(ByVal ws As Worksheet, ByVal r As Long, ByVal k As Long, ByVal keys As String)
+    Dim x As Variant
+    For Each x In Split(keys, ",")
+        ws.Cells(r, ColOf(ws, k, CStr(x))).ClearContents
+    Next x
+End Sub
+
 ' Sets a value in PROSPER memory and confirms it by reading it back.
 Private Function PutBack(ByVal tag As String, ByVal v As Double, ByVal well As String) As Boolean
     Dim x As Double, ok As Boolean
@@ -2269,13 +2504,13 @@ Public Sub InstallButtons()
     Next i
     On Error GoTo 0
     macroNames = Array("CreateFilesFromTemplate", "PushInputs", "PullInputs", "RunAtTestIWHP", _
-                       "CalibratePI", "PushCalibrateAll", "WHPSensitivity", "RunOtherDates", "RunSRIT", "ImportStatusData", "ExtendDateRange")
+                       "CalibratePI", "PushCalibrateAll", "WHPSensitivity", "RunOtherDates", "RunSRIT", "RunLimits", "ImportStatusData", "ExtendDateRange")
     caps = Array("1   Create files from template", "2   Push inputs  (APPROVED wells)", _
                  "3   Pull inputs  (PROSPER -> Readback)", "4   Run at test IWHP", _
                  "5   Calibrate PI to test rate", "Push + calibrate  (APPROVED, Run = Y)", _
-                 "WHP sensitivity  (selected well)", "PROSPER at other dates  (Run = Y)", "SRIT in PROSPER  (Run = Y)", "Import status data", "Extend date range to today")
+                 "WHP sensitivity  (selected well)", "PROSPER at other dates  (Run = Y)", "SRIT in PROSPER  (Run = Y)", "Limits in PROSPER  (Run = Y)", "Import status data", "Extend date range to today")
     colors = Array(RGB(23, 55, 94), RGB(23, 55, 94), RGB(23, 55, 94), RGB(23, 55, 94), RGB(23, 55, 94), _
-                   RGB(15, 118, 110), RGB(124, 58, 237), RGB(124, 58, 237), RGB(124, 58, 237), RGB(71, 85, 105), RGB(71, 85, 105))
+                   RGB(15, 118, 110), RGB(124, 58, 237), RGB(124, 58, 237), RGB(124, 58, 237), RGB(124, 58, 237), RGB(71, 85, 105), RGB(71, 85, 105))
     L = ws.Range("F4").Left
     T = ws.Range("F4").Top
     For i = LBound(macroNames) To UBound(macroNames)
@@ -2300,5 +2535,5 @@ Public Sub InstallButtons()
             .MarginLeft = 12
         End With
     Next i
-    MsgBox "Buttons installed on the Control sheet (RLIC PROSPER link V5).", vbInformation
+    MsgBox "Buttons installed on the Control sheet (RLIC PROSPER link V6).", vbInformation
 End Sub

@@ -1,4 +1,4 @@
-# RLIC injector well model: Excel ↔ PROSPER (OpenServer), V5
+# RLIC injector well model: Excel ↔ PROSPER (OpenServer), V6
 
 V3 is the corrected standalone baseline, built before any HTML integration. V2 fixed the first audit (BUG-01 to BUG-20). V3 fixes the second audit (V2-01 to V2-09), which includes the RLIC choke-based day rules. See [What changed in V3](#what-changed-in-v3) and [What changed in V2](#what-changed-in-v2).
 
@@ -9,7 +9,7 @@ V3 is the corrected standalone baseline, built before any HTML integration. V2 f
 | `tools/build_workbook.py` | Regenerates the workbook from a status file: `python tools/build_workbook.py data/RLIC_status_3y.xlsx RLIC_Prosper_Well_Model.xlsx` |
 | `tools/add_cached_values.py` | Run after the build: `python tools/add_cached_values.py RLIC_Prosper_Well_Model.xlsx`. LibreOffice (headless) calculates a copy of the workbook, and the results are stored in the formula cells. Protected View and file previews then show numbers, and Excel still recalculates on open. |
 | `data/RLIC_status_3y.xlsx` | Source status data. It is DUMMY synthetic data for 15 wells (13 water injectors and 2 acid-gas injectors), covering 15-Oct-2023 to 14-Oct-2026. |
-| `tests/` | `python3 tests/run_all.py RLIC_Prosper_Well_Model.xlsx vba/RLIC_Prosper_Link.bas /tmp/rlic_test` runs the real VBA in LibreOffice (VBA compatibility mode) against a mock OpenServer object, in independent parts at the same time. `python3 tests/check_tables.py RLIC_Prosper_Well_Model.xlsx` recalculates Well_Summary, Comparison, What_If and the measured and native side of Date_Check in plain Python and compares every number. `python3 tests/check_srit.py RLIC_Prosper_Well_Model.xlsx /tmp/srit10.xlsx` does the same for the SRIT sheets on a generated ten-year campaign. |
+| `tests/` | `python3 tests/run_all.py RLIC_Prosper_Well_Model.xlsx vba/RLIC_Prosper_Link.bas /tmp/rlic_test` runs the real VBA in LibreOffice (VBA compatibility mode) against a mock OpenServer object, in independent parts at the same time. `python3 tests/check_tables.py RLIC_Prosper_Well_Model.xlsx` recalculates Well_Summary, Comparison, What_If and the measured and native side of Date_Check in plain Python and compares every number. `python3 tests/check_srit.py RLIC_Prosper_Well_Model.xlsx /tmp/srit10.xlsx` does the same for the SRIT sheets on a generated ten-year campaign, and `python3 tests/check_limits.py RLIC_Prosper_Well_Model.xlsx /tmp/limits.xlsx` for Operating_Limits and Stimulation with every kind of limit in play. `python3 tests/check_vba.py vba/RLIC_Prosper_Link.bas` checks the module for undeclared variables. |
 
 ## Set-up (Windows, Excel desktop, PROSPER with an OpenServer licence)
 1. Open the workbook and save it as `.xlsm`.
@@ -26,7 +26,7 @@ V3 is the corrected standalone baseline, built before any HTML integration. V2 f
 
 ## Workbook design
 Every sheet uses the same look. It is built by `tools/build_workbook.py` and changes no cell, row or key that the macros read.
-- **Title band:** each sheet opens with a navy band and a one-line note. Tabs are coloured by role: blue = inputs (Control, Wells, SRIT_Data, Prosper_Map), teal = data and model (Daily_Monitor, Calibration), violet = analysis (Well_Summary, Comparison, What_If, SRIT_Analysis, SRIT_Trend, Date_Check, Sensitivity, Plot), slate = macro outputs (Prosper_Results, Calibration_History, Prosper_Readback, Log).
+- **Title band:** each sheet opens with a navy band and a one-line note. Tabs are coloured by role: blue = inputs (Control, Wells, SRIT_Data, Prosper_Map), teal = data and model (Daily_Monitor, Calibration), violet = analysis (Well_Summary, Comparison, What_If, SRIT_Analysis, SRIT_Trend, Operating_Limits, Stimulation, Date_Check, Sensitivity, Plot), slate = macro outputs (Prosper_Results, Calibration_History, Prosper_Readback, Log).
 - **Tables:** light headers with a navy rule, hairline rows, banded rows on the long sheets and no gridlines. Field-key rows are small grey monospace text.
 - **Colour meaning is unchanged:**
   - blue text in a light field = input;
@@ -47,7 +47,7 @@ All are live formulas on the other sheets. They follow the date range when an im
 | Comparison | 1. Period A against period B | OK-day averages between the dates in B5:C6. II = rate / (Pwf − Pres). The rate change is split in two: the change period A's II would give at period B's IWHP, and the rest, which is injectivity. LOSS or GAIN when II moves more than B8 (5 %, assumed). |
 | Comparison | 2. Year by year | 12-month periods from the first day of data, four years. |
 | Comparison | 3. Native model against measured rate | Error = actual / model − 1 on all OK days, compared with simply assuming the test rate every day. |
-| What_If | 1. Rate of every water injector at each IWHP | IWHP cases from Sensitivity!J2:N2. The friction factor is updated at each rate. No fracture-pressure or facility limit is applied. |
+| What_If | 1. Rate of every water injector at each IWHP | IWHP cases from Sensitivity!J2:N2. The friction factor is updated at each rate. Orange = above the highest allowed IWHP of Operating_Limits. |
 | What_If | 2–3. Effect of a wrong input on II | Each input is moved down and up by the test size in the yellow cells (assumed). `impossible` = with that input the well could not have taken the measured rate. |
 | Prosper_Readback | Input check, from column I | After `Pull inputs`: `same`, `DIFFERENT`, `FAILED` or `not read` for all 13 inputs of each well. Run it before setting APPROVED = Y. |
 
@@ -72,6 +72,28 @@ One test point can't separate injectivity from reservoir pressure. Several rates
 What to keep in mind:
 - The straight line holds only for stabilised steps of about equal length.
 - The calculated BHP uses today's tubing and fluid on Wells for all dates. If a well was recompleted, use gauge BHP for the older tests.
+
+## Operating limits (Operating_Limits)
+The highest rate and IWHP each well may use. **Type two things first**: the fracture gradient (C5, or per well) and the maximum IWHP (C6, or per well). Neither is assumed: until both are known, a well shows LIMITS MISSING and gets no allowed rate.
+
+- Fracture pressure = gradient × mid-perf TVD, read as absolute pressure (14.7 psi on the safe side if your gradient is based on gauge pressure). Allowed BHP = fracture pressure − margin (C7, 100 psi, assumed).
+- If a real step-rate test saw a fracture open below that pressure, the highest BHP that still held in the latest such test is used instead (`SRIT yyyy`). EXAMPLE tests are ignored.
+- Maximum IWHP = the lowest of wellhead rating, permit and what the system can deliver at the well.
+- Velocity limit = C / √density (API RP 14E, C in C8, 100, assumed). A maximum rate per well is optional.
+- The allowed rate is the lowest of these, at today's II and reservoir pressure. `Limited by` names the one that governs.
+- History counts every day with injection above a limit, outlier days included, because pressure spikes are exactly what QC removes elsewhere. It applies today's limits to all dates.
+- Acid-gas wells: the native model does not apply, so they show RUN PROSPER until the macro has run.
+
+## Stimulation ranking (Stimulation)
+Ranks the water injectors by what a job adds **within those limits**, on top of what raising IWHP adds without a job.
+
+- Evidence, in this order: your own value (II after / II today); a clear II loss between step-rate tests; skin calculated from k and h on Wells.
+- **CANDIDATE** = your own value or a measured loss. **POSSIBLE** = skin only, always ranked after them: confirm it with a fall-off test. NO GAIN = less than C6 (500 bbl/d, assumed), usually because velocity or a maximum rate governs.
+- SRIT loss: latest test against the highest II of the well, or the second highest when there are more than five tests. A loss is clear when it is larger than the 95 % uncertainty of both tests together. In a simulation with 20 tests and 5 psi gauge error, the highest test wrongly flagged 6.5 % of healthy wells and the second highest 3.3 %. The job is assumed to bring that II back.
+- The ratio is applied to today's calibrated II, so a different reservoir pressure on Wells and in the test does not distort it.
+- Not included: cost, risk, how long the effect lasts, interference between wells, and water supply.
+
+**In PROSPER** (`Limits in PROSPER`): for each well with RUN = Y and both limits typed, the macro searches for the highest IWHP at which PROSPER respects the maximum IWHP, the allowed BHP and the rate limit, first with today's PI, then with the PI after the job. Only calculated points that respect every limit are written. The PI is put back and read back. Nothing is saved.
 
 ## PROSPER at other dates (Date_Check)
 At its own test point, a calibrated PROSPER model matches by design. This sheet tests it elsewhere. Set up to six date windows (from and to; use the same day twice for a one-day test such as an SRIT) and run `PROSPER at other dates`.
@@ -152,6 +174,13 @@ At its own test point, a calibrated PROSPER model matches by design. This sheet 
 - **Extend date range to today:** adds empty days up to today.
 - **Log:** every OpenServer call and its status, marked OK, WARN or error. The sheet trims itself to the newest 20,000 entries once it passes 50,000.
 - **Plot:** shows actual rate against the model rate at the measured IWHP, the injectivity ratio and a Hall plot. Use it to spot loss of injectivity.
+
+## What changed in V6
+| Item | Change |
+|---|---|
+| Operating_Limits, Stimulation | New sheets: allowed rate and IWHP per well, days above the limits, and wells ranked by what a job adds within them. |
+| `RunLimits` | New macro and button `Limits in PROSPER`. |
+| What_If | New column with the highest allowed IWHP. Cases above it turn orange. |
 
 ## What changed in V5
 | Item | Change |

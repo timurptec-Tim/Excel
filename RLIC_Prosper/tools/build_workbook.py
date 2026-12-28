@@ -12,6 +12,7 @@ Creates an Excel well-model workbook for the RLIC injectors:
   * Prosper_Results, Prosper_Readback, Log - written by the VBA macros
 All calculated cells are Excel formulas.
 """
+from copy import copy
 import sys
 import datetime as dt
 import openpyxl
@@ -76,7 +77,7 @@ NOB = Border()
 GOOD, WARN, SERIOUS, BAD, NEUTRAL = ("E3F4E8", "146C2E"), ("FEF3D6", "8A5A00"), ("FDE6D8", "9A3B12"), ("FCE3E3", "B42318"), (None, "94A3B8")
 TAB = {"README": NAVY, "Control": "2563EB", "Wells": "2563EB", "Prosper_Map": "2563EB", "Daily_Monitor": "0F766E",
        "Calibration": "0F766E", "Sensitivity": "7C3AED", "Plot": "7C3AED",
-       "Well_Summary": "7C3AED", "Comparison": "7C3AED", "What_If": "7C3AED", "Date_Check": "7C3AED", "SRIT_Analysis": "7C3AED", "SRIT_Trend": "7C3AED", "SRIT_Data": "2563EB", "Calibration_History": "64748B", "Prosper_Results": "64748B",
+       "Well_Summary": "7C3AED", "Comparison": "7C3AED", "What_If": "7C3AED", "Date_Check": "7C3AED", "SRIT_Analysis": "7C3AED", "SRIT_Trend": "7C3AED", "Operating_Limits": "7C3AED", "Stimulation": "7C3AED", "SRIT_Data": "2563EB", "Calibration_History": "64748B", "Prosper_Results": "64748B",
        "Prosper_Readback": "64748B", "Log": "64748B"}
 
 # ---------------------------------------------------------------- source data
@@ -225,6 +226,8 @@ readme = [
     ("What_If          Rate of every water injector at each IWHP, gain from extra pressure, and how far II moves when an input is wrong.", None),
     ("SRIT_Analysis    II and reservoir pressure from each step-rate test, fracture opening, change since the test before, and what to do.", None),
     ("SRIT_Trend       II and reservoir pressure of every step-rate test over the years: selected well, trend by well and one chart per well.", None),
+    ("Operating_Limits Highest rate and IWHP each well may use: fracture pressure, maximum IWHP, velocity. Type your limits here first.", None),
+    ("Stimulation      Wells ranked by what a job adds within those limits, after what more pressure adds without a job.", None),
     ("Date_Check       PROSPER against measured and native rate at up to six other dates, with the calibrated PI held fixed.", None),
     ("Sensitivity      Native VLP (several IWHP) vs IPR curves for the selected water injector, plus PROSPER operating points.", None),
     ("Plot             Actual vs model rate, injectivity ratio and Hall plot for the selected water injector.", None),
@@ -255,6 +258,7 @@ readme = [
     ("   inputs of APPROVED wells every time a file is opened; a required input that fails stops that well.", None),
     ("   The PI pushed is Calibration!PI_PUSH: the last converged PROSPER PI while PI_STATE = CURRENT, otherwise the native calibrated II.", None),
     ("   After calibrating, run 'PROSPER at other dates' and read Date_Check: it tests the calibrated PI away from its own test point.", None),
+    ("   Before raising IWHP or planning a job, type your limits on Operating_Limits, run 'Limits in PROSPER', then read Stimulation.", None),
     ("7. 'Import status data' merges a status workbook and extends Daily_Monitor / Plot automatically when it holds newer dates", None),
     ("   (never past today; future-dated rows are reported and ignored).", None),
     ("   'Extend date range to today' adds empty days up to today. Dates before the first Daily_Monitor date are ignored and reported.", None),
@@ -285,7 +289,7 @@ readme = [
      f"({len(water_wells)} water injectors, {len(gas_wells)} acid-gas injectors).", None),
 ]
 # Cover page: navy band, version line, then sections (B = label / sheet link, C = text).
-band(rd, "RLIC Injector Well Model  ·  Excel ↔ PROSPER (OpenServer)", 4, right="V5   ")
+band(rd, "RLIC Injector Well Model  ·  Excel ↔ PROSPER (OpenServer)", 4, right="V6   ")
 rd.row_dimensions[2].height = 22
 note(rd, "B2", "Audit corrections V2/V3: protected saves, approval flag, backups, required tags, accepted-calibration identity, "
               "numeric result checks, sensitivity run status, file-wide duplicates, RLIC choke-based day rules, auto date range.")
@@ -1079,6 +1083,7 @@ def bar_chart(ws, title, anchor, cats, series, ytitle, fmt, horizontal=False, w=
     if len(series) == 1:
         c.legend = None
     ws.add_chart(c, anchor)
+    return c
 
 
 def model_rate(ii, k_, a_):
@@ -1292,8 +1297,7 @@ finish(cp)
 wi = wb.create_sheet("What_If")
 WW = 17
 band(wi, "What if  \u00b7  more pressure, and wrong inputs", WW)
-note(wi, "A2", "Native model, water injectors only, at each well's calibrated II. It has no fracture-pressure or facility limit: "
-               "check every rate against your own maximum IWHP before using it.")
+note(wi, "A2", "Native model, water injectors only, at each well's calibrated II. The rates themselves have no ceiling: see Operating_Limits for the allowed ones.")
 for c_ in range(1, WW + 1):
     wi.column_dimensions[CL(c_)].width = 11
 wi.column_dimensions["A"].width = 24
@@ -1959,6 +1963,414 @@ for n, w in enumerate(water_wells):
 st_.freeze_panes = "B4"
 finish(st_, 90)
 
+# ================================================================ Operating_Limits / Stimulation
+# Operating_Limits: highest rate and IWHP each well may use (fracture pressure, maximum IWHP, erosional velocity, maximum rate).
+# Stimulation: what a job would add WITHIN those limits, against what more pressure adds without a job.
+# Macro RunLimits finds rows and columns by the grey keys (OL_* and SM_*). Limits are never assumed: an empty limit stays "LIMITS MISSING".
+ol = wb.create_sheet("Operating_Limits")
+sm = wb.create_sheet("Stimulation")
+OLC = [("OL_WELL", "Well", 12, None), ("OL_STATUS", "Status", 18, None), ("OL_FG", "Fracture gradient (psi/ft)", 11, "0.000"), ("OL_HMAX", "Maximum IWHP (psig)", 11, "#,##0"),
+       ("OL_QMAX", "Maximum rate, optional", 11, "#,##0"), ("OL_DO", "What to do", 66, None),
+       ("OL_FP", "Fracture pressure (psig)", 10, "#,##0"), ("OL_SRC", "Taken from", 12, None), ("OL_GLIM", "Allowed BHP (psig)", 10, "#,##0"), ("OL_HLIM", "Maximum IWHP (psig)", 10, "#,##0"),
+       ("OL_Q", "Rate", 10, "#,##0"), ("OL_H", "IWHP (psig)", 9, "0"), ("OL_G", "BHP (psig)", 9, "#,##0"), ("OL_GR", "Gradient (psi/ft)", 9, "0.000"),
+       ("OL_QF", "Fracture", 10, "#,##0"), ("OL_QH", "Maximum IWHP", 10, "#,##0"), ("OL_QV", "Velocity", 10, "#,##0"),
+       ("OL_QA", "Rate", 10, "#,##0"), ("OL_HA", "IWHP (psig)", 9, "0"), ("OL_GA", "BHP (psig)", 9, "#,##0"), ("OL_BY", "Limited by", 15, None),
+       ("OL_DQ", "Rate left", 10, "+#,##0;-#,##0;0"), ("OL_DH", "IWHP left (psi)", 9, "+0;-0;0"),
+       ("OL_NH", "Days above max. IWHP", 10, "0"), ("OL_NG", "Days above allowed BHP", 10, "0"), ("OL_LAST", "Last such day", 12, "dd-mmm-yyyy"),
+       ("OL_PH", "Allowed IWHP (psig)", 10, "0"), ("OL_PQ", "Allowed rate", 10, "#,##0"), ("OL_PB", "BHP (psig)", 9, "#,##0"), ("OL_PBY", "Limited by", 15, None),
+       ("OL_PD", "Rate against native", 10, "+0.0%;-0.0%;0.0%"), ("OL_STATE", "PROSPER run", 11, None), ("OL_RUN", "Run result", 30, None), ("OL_TIME", "Run time", 17, "dd-mmm-yyyy hh:mm"),
+       ("OL_SIG", "Model at the run", 10, None), ("OL_SIGNOW", "Model now", 10, None),
+       ("OL_W1", "Rate at max. IWHP, pass 1", 10, "#,##0"), ("OL_W2", "Friction coefficient", 10, "0.00E+00"), ("OL_HF", "IWHP at the fracture limit", 10, "0"), ("OL_QLIM", "Lowest rate limit", 10, "#,##0"),
+       ("OL_SD", "SRIT with an opening", 11, "dd-mmm-yyyy"), ("OL_SP", "Held without opening (psig)", 10, "#,##0")]
+OC = {k: CL(i) for i, (k, *_r) in enumerate(OLC, 1)}
+SMC = [("SM_WELL", "Well", 12, None), ("SM_DEC", "Decision", 18, None), ("SM_X", "Your value: II after / II today", 11, "0.00"), ("SM_EV", "Evidence", 15, None), ("SM_R", "II after / II today, used", 11, "0.00"),
+       ("SM_WHY", "What the evidence says", 74, None),
+       ("SM_N", "Usable tests", 10, "0"), ("SM_DB", "Reference test", 12, "dd-mmm-yyyy"), ("SM_IB", "Reference II", 10, "0.0"), ("SM_DL", "Latest test", 12, "dd-mmm-yyyy"), ("SM_IL", "Latest II", 10, "0.0"),
+       ("SM_LOSS", "II lost", 15, "+0%;-0%;0%"), ("SM_CLEAR", "Clear loss?", 9, None),
+       ("SM_S", "Skin today", 9, "0.0"), ("SM_SX", "II after / II today", 10, "0.00"),
+       ("SM_II", "II today", 9, "0.0"), ("SM_IA", "II after", 9, "0.0"),
+       ("SM_Q0", "Rate today", 10, "#,##0"), ("SM_Q1", "Rate after", 10, "#,##0"), ("SM_G0", "Gain", 10, "+#,##0;-#,##0;0"),
+       ("SM_QA", "Allowed rate, no job", 10, "#,##0"), ("SM_QB", "Allowed rate after job", 10, "#,##0"), ("SM_HB", "IWHP after job (psig)", 10, "0"), ("SM_BY", "Limited by", 15, None),
+       ("SM_GP", "Pressure alone adds", 10, "+#,##0;-#,##0;0"), ("SM_GS", "Job adds on top", 10, "+#,##0;-#,##0;0"),
+       ("SM_PH", "IWHP after job (psig)", 10, "0"), ("SM_PQ", "Allowed rate after job", 10, "#,##0"), ("SM_PG", "Job adds on top", 10, "+#,##0;-#,##0;0"), ("SM_STATE", "PROSPER run", 11, None),
+       ("SM_RUN", "Run result", 30, None), ("SM_TIME", "Run time", 17, "dd-mmm-yyyy hh:mm"), ("SM_SIG", "Model at the run", 10, None), ("SM_SIGNOW", "Model now", 10, None),
+       ("SM_W1", "Today's IWHP, pass 1", 10, "#,##0"), ("SM_W2", "Friction coefficient", 10, "0.00E+00"), ("SM_W3", "Max. IWHP, pass 1", 10, "#,##0"), ("SM_W4", "Friction coefficient", 10, "0.00E+00"),
+       ("SM_W5", "Rate at max. IWHP", 10, "#,##0"), ("SM_W6", "Rate at the fracture limit", 10, "#,##0"), ("SM_ORD", "Order", 10, "0.000")]
+MC = {k: CL(i) for i, (k, *_r) in enumerate(SMC, 1)}
+ALL_W = water_wells + gas_wells
+OK_ = 13                                              # key row of Operating_Limits
+O0, O1, O2 = OK_ + 1, OK_ + NW, OK_ + NW + NG         # first well, last water injector, last gas injector
+OROW = {w: O0 + i for i, w in enumerate(ALL_W)}
+SR0, SR1 = 11, 10 + NW                                # ranked list on Stimulation
+SK = SR1 + 28                                         # key row of the table by well
+S0, S1 = SK + 1, SK + NW
+
+
+def oref(key, w):
+    return f"Operating_Limits!${OC[key]}${OROW[w]}"
+
+
+def friction_k(cr, wr, q):
+    """Friction coefficient dP / q^2 at rate q: the calibrated one, corrected for the friction factor at that rate."""
+    re_ = f"({cref('RE_NO', cr)}*{q}/{cref('TEST_RATE', cr)})"
+    return f"{cref('KFRIC', cr)}*0.25/LOG10({wref('TBG_ROUGH', wr)}/(3.7*{wref('TBG_ID', wr)})+5.74/{re_}^0.9)^2/{cref('FDARCY', cr)}"
+
+
+def iwhp_at(cr, wr, ii, q):
+    """IWHP needed for rate q (exact, no iteration)."""
+    return f"({cref('PRES', cr)}+{q}/{ii}-{cref('PH', cr)}+IF({q}>0,{friction_k(cr, wr, q)}*{q}^2,0))"
+
+
+def put_table(ws, cols, head_row, key_row, height):
+    for j, (k, h, w_, f_) in enumerate(cols, 1):
+        hdr(ws, head_row, j, h, w_)
+        c = ws.cell(key_row, j, k)
+        c.font, c.fill, c.alignment = F_KEY, FILL_KEY, Alignment(horizontal="center")
+    ws.row_dimensions[head_row].height = height
+
+
+def setting(ws, r, label, v, fmt, fl, text):
+    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=2)
+    put(ws, r, 1, label, F_CALC)
+    put(ws, r, 2, None)
+    c = put(ws, r, 3, v, F_IN, fmt, fl)
+    c.alignment = CTR
+    note(ws, f"D{r}", text)
+
+
+def limit_check(ws, rng, lo, hi, what):
+    d_ = DataValidation(type="decimal", operator="between", formula1=str(lo), formula2=str(hi), allow_blank=True, showErrorMessage=True, errorTitle=what, error=f"{what}: type a number from {lo} to {hi}, or leave the cell empty.")
+    ws.add_data_validation(d_)
+    for part in rng.split():
+        d_.add(part)
+
+
+STATE_CHIPS = (("OK", GOOD), ("STALE", SERIOUS), ("FAILED", BAD), ("NOT RUN", NEUTRAL))
+# ---------------------------------------------------------------- Operating_Limits
+OW = 26
+band(ol, "Operating limits  \u00b7  the highest rate and IWHP each well may use", OW)
+note(ol, "A2", "Type your limits in the blue fields. Nothing is assumed for the fracture gradient or the maximum IWHP: until both are known a well shows LIMITS MISSING and gets no allowed rate.")
+hdr(ol, 4, 1, "Settings")
+hdr(ol, 4, 2, None)
+hdr(ol, 4, 3, "Value")
+setting(ol, 5, "Fracture gradient (psi/ft)", None, "0.000", FILL_IN, "Used for every well left blank below. Fracture pressure / mid-perf TVD, absolute pressure. From your minifrac, leak-off or step-rate tests.")
+setting(ol, 6, "Maximum IWHP (psig)", None, "#,##0", FILL_IN, "Used for every well left blank below. The lowest of wellhead rating, permit and what your system can deliver at the well.")
+setting(ol, 7, "Margin below fracture (psi)", 100, "0", FILL_ASSUME, "Assumed: replace with your own rule. Allowed BHP = fracture pressure minus this margin.")
+setting(ol, 8, "Erosional constant C", 100, "0", FILL_ASSUME, "Assumed: API RP 14E velocity limit C / square root of density. 100 is the usual value for continuous service without solids.")
+limit_check(ol, f"C5 C{O0}:C{O2}", 0.4, 1.5, "Fracture gradient (psi/ft)")
+limit_check(ol, f"C6 D{O0}:D{O2}", 1, 15000, "Maximum IWHP (psig)")
+limit_check(ol, f"E{O0}:E{O2}", 0, 1000000, "Maximum rate")
+limit_check(ol, "C7", 0, 2000, "Margin (psi)")
+limit_check(ol, "C8", 50, 500, "Erosional constant C")
+for c1, c2, t in ((1, 2, ""), (3, 5, "Your limits, per well"), (6, 6, ""), (7, 10, "Limits used"), (11, 14, "Today (test point)"), (15, 17, "Rate at each limit"), (18, 21, "Allowed operation"),
+                  (22, 23, "Room left"), (24, 26, "History, all days with injection"), (27, 34, "PROSPER (macro 'Limits in PROSPER')"), (35, 42, "Working columns")):
+    group(ol, OK_ - 2, c1, c2, t)
+put_table(ol, OLC, OK_ - 1, OK_, 44)
+for w in ALL_W:
+    r, cr, wr, gas = OROW[w], CROW[w], WROW[w], w in gas_wells
+    V = {k: f"${a}{r}" for k, a in OC.items()}
+    II, PH, PR, KF, QT, HT = (cref(k, cr) for k in ("II_CAL", "PH", "PRES", "KFRIC", "TEST_RATE", "TEST_WHP"))
+    rate_, whp_ = drng(w, "Rate"), drng(w, "IWHP")
+    num = lambda *k: "AND(" + ",".join(f"ISNUMBER({V[x]})" for x in k) + ")"
+    over = lambda x, lim, tol="": f"AND(ISNUMBER({V[lim]}),N({V[x]})>N({V[lim]}){tol})"
+    fg = f"IF(ISNUMBER({V['OL_FG']}),{V['OL_FG']},$C$5)"
+    typed = f"{fg}*{wref('TVD_PERF', wr)}-14.7"
+    F = {
+        "OL_WELL": f"={wref('WELL', wr)}",
+        # latest real SRIT in which a fracture opened: BHP of its highest step still on the line
+        "OL_SD": f'=SUMPRODUCT(MAX(({tr("ST_WELL")}={V["OL_WELL"]})*({tr("ST_DATA")}="real")*ISNUMBER({tr("ST_FLO")})*{tr("ST_OKD")}))',
+        "OL_SP": f'=IF({V["OL_SD"]}>0,SUMIFS({tr("ST_FLO")},{tr("ST_WELL")},{V["OL_WELL"]},{tr("ST_OKD")},{V["OL_SD"]}),"")',
+        "OL_FP": f'=IF(N({fg})>0,IF(ISNUMBER({V["OL_SP"]}),MIN({typed},{V["OL_SP"]}),{typed}),{V["OL_SP"]})',
+        "OL_SRC": f'=IF(ISNUMBER({V["OL_FP"]}),IF(N({fg})>0,IF({V["OL_FP"]}<{typed},"SRIT "&YEAR({V["OL_SD"]}),"gradient"),"SRIT "&YEAR({V["OL_SD"]})),"missing")',
+        "OL_GLIM": f'=IF(ISNUMBER({V["OL_FP"]}),{V["OL_FP"]}-$C$7,"")',
+        "OL_HLIM": f'=IF(ISNUMBER({V["OL_HMAX"]}),{V["OL_HMAX"]},IF(ISNUMBER($C$6),$C$6,""))',
+        "OL_Q": f"={QT}", "OL_H": f"={HT}",
+        "OL_NH": f'=IF(ISNUMBER({V["OL_HLIM"]}),COUNTIFS({whp_},">"&{V["OL_HLIM"]},{rate_},">0"),"")',
+        "OL_STATE": f'=IF({V["OL_RUN"]}="","NOT RUN",IF({V["OL_SIG"]}<>{V["OL_SIGNOW"]},"STALE",IF(LEFT({V["OL_RUN"]},7)="Stopped","FAILED","OK")))',
+        "OL_SIGNOW": f'={cref("CAL_SIG_NOW", cr)}&"|PI="&{cref("PI_PUSH", cr)}&"|"&{cref("PI_STATE", cr)}&"|G="&{V["OL_GLIM"]}&"|H="&{V["OL_HLIM"]}&"|Q="&{V["OL_QLIM"]}',
+    }
+    past = lambda cond: f"({rate_}>0)*({cond})"
+    if not gas:
+        a_ = f"({V['OL_HLIM']}+{PH}-{PR})"
+        F.update({
+            "OL_G": f"={cref('PWF_TEST', cr)}",
+            "OL_GR": f'=IF(ISNUMBER({V["OL_G"]}),({V["OL_G"]}+14.7)/{wref("TVD_PERF", wr)},"")',
+            "OL_QF": f'=IF(AND(ISNUMBER({II}),ISNUMBER({V["OL_GLIM"]})),{II}*MAX(0,{V["OL_GLIM"]}-{PR}),"")',
+            "OL_W1": f'=IF(AND(ISNUMBER({II}),ISNUMBER({V["OL_HLIM"]})),{model_rate(II, KF, a_)},"")',
+            "OL_W2": f'=IF(ISNUMBER({V["OL_W1"]}),IF({V["OL_W1"]}>0,{friction_k(cr, wr, V["OL_W1"])},{KF}),"")',
+            "OL_QH": f'=IF(ISNUMBER({V["OL_W2"]}),{model_rate(II, V["OL_W2"], a_)},"")',
+            "OL_QV": f"=$C$8/SQRT({cref('RHO', cr)})*PI()/4*({wref('TBG_ID', wr)}/12)^2*86400/5.615",
+            "OL_QLIM": f"=MIN({V['OL_QV']},{V['OL_QMAX']})",
+            "OL_QA": f'=IF({num("OL_QF", "OL_QH")},MIN({V["OL_QF"]},{V["OL_QH"]},{V["OL_QLIM"]}),"")',
+            "OL_BY": f'=IF(ISNUMBER({V["OL_QA"]}),IF({V["OL_QA"]}={V["OL_QF"]},"fracture",IF({V["OL_QA"]}={V["OL_QH"]},"maximum IWHP",IF({V["OL_QA"]}={V["OL_QV"]},"velocity","maximum rate"))),"")',
+            "OL_HA": f'=IF(ISNUMBER({V["OL_QA"]}),IF({V["OL_BY"]}="maximum IWHP",{V["OL_HLIM"]},{iwhp_at(cr, wr, II, V["OL_QA"])}),"")',
+            "OL_GA": f'=IF(ISNUMBER({V["OL_QA"]}),{PR}+{V["OL_QA"]}/{II},"")',
+            "OL_HF": f'=IF(ISNUMBER({V["OL_QF"]}),{iwhp_at(cr, wr, II, V["OL_QF"])},"")',
+            "OL_NG": f'=IF(AND(ISNUMBER({V["OL_GLIM"]}),ISNUMBER({KF})),IFERROR(SUMPRODUCT({past(f"{whp_}+{PH}-{KF}*{rate_}^2>{V["OL_GLIM"]}")}),"check data"),"")',
+            "OL_LAST": f'=IF(N({V["OL_NH"]})+N({V["OL_NG"]})>0,IFERROR(MAX(SUMPRODUCT(MAX({past(f"{whp_}>IF(ISNUMBER({V["OL_HLIM"]}),{V["OL_HLIM"]},1000000)")}*{DATES})),'
+                       f'SUMPRODUCT(MAX({past(f"{whp_}+N({PH})-N({KF})*{rate_}^2>IF(ISNUMBER({V["OL_GLIM"]}),{V["OL_GLIM"]},1000000)")}*{DATES}))),""),"")',
+            "OL_PD": f'=IF(AND({V["OL_STATE"]}="OK",ISNUMBER({V["OL_PQ"]}),N({V["OL_QA"]})>0),{V["OL_PQ"]}/{V["OL_QA"]}-1,"")',
+            "OL_STATUS": f'=IF(NOT(ISNUMBER({II})),"NO MODEL",IF(AND(ISNUMBER({V["OL_GLIM"]}),N({V["OL_GLIM"]})<={PR}),"CHECK LIMITS",'
+                         f'IF(OR({over("OL_G", "OL_GLIM")},{over("OL_H", "OL_HLIM")},{over("OL_Q", "OL_QLIM")}),"ABOVE LIMIT",IF(NOT(ISNUMBER({V["OL_QA"]})),"LIMITS MISSING",IF({V["OL_QA"]}<=0,"CHECK LIMITS","OK")))))',
+            "OL_DO": f'=IF({V["OL_STATUS"]}="NO MODEL","No calibrated II: check the test point and Pres on Calibration",'
+                     f'IF({V["OL_STATUS"]}="CHECK LIMITS","The well could not inject within these limits: check them and Wells!PRES",'
+                     f'IF({V["OL_STATUS"]}="ABOVE LIMIT",IF({over("OL_G", "OL_GLIM")},"BHP is "&FIXED({V["OL_G"]}-{V["OL_GLIM"]},0)&" psi above the allowed BHP",'
+                     f'IF({over("OL_H", "OL_HLIM")},"IWHP is "&FIXED({V["OL_H"]}-{V["OL_HLIM"]},0)&" psi above the maximum",IF({over("OL_Q", "OL_QMAX")},"Rate is above the maximum rate","Velocity is above the erosional limit")))'
+                     f'&IF(ISNUMBER({V["OL_HA"]}),": reduce IWHP to "&FIXED({V["OL_HA"]},0),""),'
+                     f'IF({V["OL_STATUS"]}="LIMITS MISSING","Type the "&IF(ISNUMBER({V["OL_GLIM"]}),"",IF(ISNUMBER({V["OL_HLIM"]}),"fracture gradient","fracture gradient and the "))&IF(ISNUMBER({V["OL_HLIM"]}),"","maximum IWHP"),'
+                     f'IF({V["OL_DH"]}<1,"At its limit ("&{V["OL_BY"]}&")","IWHP can go to "&FIXED({V["OL_HA"]},0)&" (+"&FIXED({V["OL_DQ"]},0)&" bbl/d), then "&{V["OL_BY"]}&" limits")))))',
+        })
+    else:                                              # acid gas: the native model does not apply, so the allowed point comes from PROSPER only
+        ok_ = f'{V["OL_STATE"]}="OK"'
+        F.update({
+            "OL_QLIM": f'=IF(ISNUMBER({V["OL_QMAX"]}),{V["OL_QMAX"]},"")',
+            "OL_QA": f'=IF({ok_},{V["OL_PQ"]},"")', "OL_HA": f'=IF({ok_},{V["OL_PH"]},"")', "OL_GA": f'=IF({ok_},{V["OL_PB"]},"")', "OL_BY": f'=IF({ok_},{V["OL_PBY"]},"")',
+            "OL_LAST": f'=IF(N({V["OL_NH"]})>0,IFERROR(SUMPRODUCT(MAX({past(f"{whp_}>{V["OL_HLIM"]}")}*{DATES})),""),"")',
+            "OL_STATUS": f'=IF(OR({over("OL_H", "OL_HLIM")},{over("OL_Q", "OL_QLIM")},{over("OL_H", "OL_HA", "+1")}),"ABOVE LIMIT",IF(NOT({num("OL_GLIM", "OL_HLIM")}),"LIMITS MISSING",IF({ok_},"OK","RUN PROSPER")))',
+            "OL_DO": f'=IF({V["OL_STATUS"]}="ABOVE LIMIT",IF({over("OL_H", "OL_HLIM")},"IWHP is "&FIXED({V["OL_H"]}-{V["OL_HLIM"]},0)&" psi above the maximum",IF({over("OL_Q", "OL_QLIM")},"Rate is above the maximum rate","PROSPER: BHP is above the allowed BHP"))'
+                     f'&IF(ISNUMBER({V["OL_HA"]}),": reduce IWHP to "&FIXED({V["OL_HA"]},0),""),'
+                     f'IF({V["OL_STATUS"]}="LIMITS MISSING","Type the "&IF(ISNUMBER({V["OL_GLIM"]}),"",IF(ISNUMBER({V["OL_HLIM"]}),"fracture gradient","fracture gradient and the "))&IF(ISNUMBER({V["OL_HLIM"]}),"","maximum IWHP"),'
+                     f'IF({V["OL_STATUS"]}="RUN PROSPER","Acid gas: use the button \'Limits in PROSPER\'","PROSPER: IWHP can go to "&FIXED({V["OL_HA"]},0)&" (+"&FIXED({V["OL_DQ"]},1)&" MMscf/d), then "&{V["OL_BY"]}&" limits")))',
+        })
+    F["OL_DQ"] = f'=IF({num("OL_QA", "OL_Q")},{V["OL_QA"]}-{V["OL_Q"]},"")'
+    F["OL_DH"] = f'=IF({num("OL_HA", "OL_H")},{V["OL_HA"]}-{V["OL_H"]},"")'
+    for j, (k, h, w_, f_) in enumerate(OLC, 1):
+        typed_in = k in ("OL_FG", "OL_HMAX", "OL_QMAX")
+        if gas and k in ("OL_Q", "OL_QA", "OL_PQ", "OL_DQ", "OL_QMAX", "OL_QLIM"):
+            f_ = "+0.0;-0.0;0.0" if k == "OL_DQ" else "0.0"
+        c = put(ol, r, j, F.get(k), F_IN if typed_in else F_LINK if k in ("OL_WELL", "OL_Q", "OL_H", "OL_G") or k not in F else F_N if j > 34 else F_CALC, f_, FILL_IN if typed_in else None)
+        if k in ("OL_STATUS", "OL_SRC", "OL_BY", "OL_PBY", "OL_STATE") or typed_in:
+            c.alignment = CTR
+        elif k == "OL_DO":
+            c.alignment = Alignment(indent=1, vertical="center")
+        elif k in ("OL_SIG", "OL_SIGNOW"):
+            c.alignment = Alignment(horizontal="fill")
+    ol.row_dimensions[r].height = 18
+rt = O2 + 1
+put(ol, rt, 1, "All water injectors", F_B)
+for j, (k, *_r) in enumerate(OLC[:OW], 1):
+    if k in ("OL_Q", "OL_QA", "OL_DQ"):
+        put(ol, rt, j, f'=IF(COUNT({CL(j)}{O0}:{CL(j)}{O1})={NW},SUM({CL(j)}{O0}:{CL(j)}{O1}),"")', F_B, OLC[j - 1][3])
+    ol.cell(rt, j).fill, ol.cell(rt, j).border = FILL_CARD, Border(top=Side(style="thin", color=NAVY))
+note(ol, f"A{rt + 1}", "Allowed rates use today's II and reservoir pressure, so they hold only while the injectivity stays as calibrated. Acid-gas rates are in MMscf/d. "
+                       "The history includes outlier days: check those for a gauge error first.")
+note(ol, f"A{rt + 2}", "'SRIT yyyy' = a step-rate test saw a fracture open below your gradient: the highest BHP that still held in that test is used instead. EXAMPLE tests are ignored.")
+for v_, stl in (("OK", GOOD), ("ABOVE LIMIT", BAD), ("CHECK LIMITS", BAD), ("NO MODEL", BAD), ("LIMITS MISSING", WARN), ("RUN PROSPER", WARN)):
+    chip(ol, f"B{O0}:B{O2}", v_, stl)
+for v_, stl in STATE_CHIPS:
+    chip(ol, f"{OC['OL_STATE']}{O0}:{OC['OL_STATE']}{O2}", v_, stl)
+for k in ("OL_NH", "OL_NG"):
+    chip_if(ol, f"{OC[k]}{O0}:{OC[k]}{O2}", f"N({OC[k]}{O0})>0", SERIOUS)
+
+# ---- charts: today against allowed, and the envelope of one well
+OCH = rt + 5
+heading(ol, OCH - 1, "Today against allowed, and the operating envelope of one well", 1, OW)
+bar_chart(ol, "Water injectors: rate today and highest allowed rate", f"A{OCH + 2}", Reference(ol, min_col=1, min_row=O0, max_row=O1),
+          [(Reference(ol, min_col=46, min_row=OK_, max_row=O1), INK), (Reference(ol, min_col=47, min_row=OK_, max_row=O1), "257DE0")], "Rate (bbl/d)", "#,##0", w=21, h=9.5, zero=True)
+hdr(ol, OK_, 46, "Rate today", 12)
+hdr(ol, OK_, 47, "Highest allowed rate", 12)
+for w in water_wells:
+    put(ol, OROW[w], 46, f"=N({OC['OL_Q']}{OROW[w]})", F_N, "0", border=NOB)
+    put(ol, OROW[w], 47, f"=N({OC['OL_QA']}{OROW[w]})", F_N, "0", border=NOB)
+put(ol, OCH, 7, "Well", F_B)
+ol.merge_cells(start_row=OCH, start_column=8, end_row=OCH, end_column=9)
+put(ol, OCH, 8, "=Control!$C$18", F_LINK, None, FILL_IN).alignment = CTR
+ol.cell(OCH, 9).border = FIELD
+d_ = DataValidation(type="list", formula1=f"=Wells!$B$6:$B${5 + NW}")
+ol.add_data_validation(d_)
+d_.add(f"H{OCH}")
+note(ol, f"J{OCH}", "Follows Control!C18; pick another water injector here if you like.")
+_sel = f"MATCH($H${OCH},$A${O0}:$A${O1},0)"
+_o = lambda key: f"INDEX(${OC[key]}${O0}:${OC[key]}${O1},{_sel})"
+_cal = lambda key: f"INDEX(Calibration!${CL(CK[key])}$6:${CL(CK[key])}${LASTC},MATCH($H${OCH},Calibration!$A$6:$A${LASTC},0))"
+_wel = lambda key: f"INDEX(Wells!${CL(WK[key])}$6:${CL(WK[key])}${LASTW},MATCH($H${OCH},Wells!$B$6:$B${LASTW},0))"
+EP = O2 + 6                                           # small table of the selected well, then the points of the lines (far right, #N/A = no point)
+ENV = {k: f"$AU${EP + i}" for i, k in enumerate(("II", "Pres", "Head", "Friction k", "Re per bbl/d", "f at test", "Roughness term", "First rate", "Last rate"))}
+for (k, ref), f_ in zip(ENV.items(), (_cal("II_CAL"), _cal("PRES"), _cal("PH"), _cal("KFRIC"), f"{_cal('RE_NO')}/{_cal('TEST_RATE')}", _cal("FDARCY"), f"{_wel('TBG_ROUGH')}/(3.7*{_wel('TBG_ID')})",
+                                      None, f"1.15*MAX({_o('OL_QF')},{_o('OL_QH')},{_o('OL_Q')})")):
+    rr = int(ref.split("$")[2])
+    put(ol, rr, 46, k, F_N, border=NOB)
+    if k == "First rate":                              # rate at IWHP = 0 (or no rate at all)
+        f_ = model_rate(ENV["II"], ENV["Friction k"], f"({ENV['Head']}-{ENV['Pres']})")
+    put(ol, rr, 47, f'=IFERROR({f_},"")', F_N, border=NOB)
+for j, h in enumerate(("IWHP", "Model", "IWHP ", "Allowed BHP (fracture less margin)", "IWHP  ", "Maximum IWHP", "IWHP   ", "Today", "IWHP    ", "Allowed"), 49):
+    hdr(ol, EP - 1, j, h, 11)
+for i in range(21):
+    r = EP + i
+    put(ol, r, 50, f'=IF(AND(ISNUMBER({ENV["II"]}),ISNUMBER({ENV["Last rate"]})),{ENV["First rate"]}+{i}/20*({ENV["Last rate"]}-{ENV["First rate"]}),NA())', F_N, "0", border=NOB)
+    q = f"$AX{r}"
+    put(ol, r, 49, f'=IF(ISNUMBER({q}),{ENV["Pres"]}+{q}/{ENV["II"]}-{ENV["Head"]}+IF({q}>0,{ENV["Friction k"]}*0.25/LOG10({ENV["Roughness term"]}+5.74/({ENV["Re per bbl/d"]}*{q})^0.9)^2/{ENV["f at test"]}*{q}^2,0),NA())', F_N, "0.0", border=NOB)
+for i, y in enumerate(("0", ENV["Last rate"])):
+    for c_, key in ((51, "OL_HF"), (53, "OL_HLIM")):
+        put(ol, EP + i, c_, f"=IFERROR(IF(ISNUMBER({_o(key)}),{_o(key)},NA()),NA())", F_N, "0", border=NOB)
+        put(ol, EP + i, c_ + 1, f"=IF(ISNUMBER({CL(c_)}{EP + i}),{y},NA())", F_N, "0", border=NOB)
+for c_, kx, ky in ((55, "OL_H", "OL_Q"), (57, "OL_HA", "OL_QA")):
+    for d, key in ((0, kx), (1, ky)):
+        put(ol, EP, c_ + d, f"=IFERROR(IF(ISNUMBER({_o(key)}),{_o(key)},NA()),NA())", F_N, "0", border=NOB)
+ol.conditional_formatting.add(f"AW{EP}:BF{EP + 20}", FormulaRule(formula=[f"ISNA(AW{EP})"], font=Font(name=FONT, color="E3E8EF")))
+ec = ScatterChart()
+ec.title, ec.x_axis.title, ec.y_axis.title = "Selected well: rate against IWHP, with its limits", "IWHP (psig)", "Rate (bbl/d)"
+for xc, n_, kind, colr, sz in ((49, 21, "line", "257DE0", 2.25), (51, 2, "line", "B42318", 1.75), (53, 2, "line", "F47230", 1.75), (55, 1, "marker", INK, 10), (57, 1, "marker", "00B894", 10)):
+    s_ = Series(Reference(ol, min_col=xc + 1, min_row=EP - 1, max_row=EP + n_ - 1), Reference(ol, min_col=xc, min_row=EP, max_row=EP + n_ - 1), title_from_data=True)
+    style_series(s_, kind, colr, sz)
+    ec.series.append(s_)
+ec.x_axis.scaling.min = ec.y_axis.scaling.min = 0
+ec.height, ec.width = 9.5, 21
+chart_style(ec)
+ec.x_axis.number_format = ec.y_axis.number_format = "#,##0"
+ec.roundedCorners = False
+ec.title.overlay = ec.x_axis.title.overlay = ec.y_axis.title.overlay = ec.legend.overlay = False
+ec.x_axis.delete = ec.y_axis.delete = False
+ol.add_chart(ec, f"G{OCH + 2}")
+ol.freeze_panes = f"C{O0}"
+finish(ol, 90)
+
+# What_If gets the ceiling it was missing: cases above the allowed IWHP turn orange
+group(wi, 8, 12, 12, "")
+hdr(wi, 9, 12, "Highest allowed IWHP")
+for n, w in enumerate(water_wells):
+    put(wi, G0 + n, 12, f'=IF(ISNUMBER({oref("OL_HA", w)}),{oref("OL_HA", w)},"")', F_LINK, "0")
+wi.cell(G1 + 1, 12).fill, wi.cell(G1 + 1, 12).border = FILL_CARD, Border(top=Side(style="thin", color=NAVY))
+chip_if(wi, f"D{G0}:H{G1}", f"AND(ISNUMBER($L{G0}),D$9>N($L{G0}))", SERIOUS)
+note(wi, "C6", "Orange = above the highest allowed IWHP of Operating_Limits (empty there = no limit typed yet).")
+
+# ---------------------------------------------------------------- Stimulation
+SW_ = 26
+band(sm, "Stimulation ranking  \u00b7  what a job adds within the limits", SW_)
+note(sm, "A2", "Raising IWHP costs no job, so it is counted first. 'Job adds' = extra rate on top of that, with every limit of Operating_Limits still respected.")
+hdr(sm, 4, 1, "Settings")
+hdr(sm, 4, 2, None)
+hdr(sm, 4, 3, "Value")
+setting(sm, 5, "Skin after the job", 0, "0.0", FILL_ASSUME, "Assumed. Used only where neither your own value nor an SRIT loss exists. Rests on permeability and thickness on Wells.")
+setting(sm, 6, "Smallest gain worth a job", 500, "#,##0", FILL_ASSUME, "Assumed, bbl/d. Smaller gains show NO GAIN.")
+limit_check(sm, "C5", -6, 50, "Skin after the job")
+limit_check(sm, "C6", 0, 100000, "Smallest gain (bbl/d)")
+limit_check(sm, f"C{S0}:C{S1}", 0.5, 10, "II after / II today")
+smr = lambda key: f"${MC[key]}${S0}:${MC[key]}${S1}"
+heading(sm, 8, "1.  Ranked", 1, SW_)
+RL = [("Well", None, None), ("Decision", "SM_DEC", None), ("Rank", None, "0"), ("Evidence", "SM_EV", None), ("Job adds (bbl/d)", "SM_GS", "+#,##0;-#,##0;0"), ("What to do", None, None),
+      ("Adding up (bbl/d)", None, "+#,##0;-#,##0;0"), ("Rate today", "SM_Q0", "#,##0"), ("Pressure alone adds", "SM_GP", "+#,##0;-#,##0;0"), ("Rate after pressure and job", "SM_QB", "#,##0"),
+      ("IWHP after job (psig)", "SM_HB", "0"), ("Limited by", "SM_BY", None), ("II today", "SM_II", "0.0"), ("II after", "SM_IA", "0.0"), ("Gain at today's IWHP, limits ignored", "SM_G0", "+#,##0;-#,##0;0")]
+for j, (h, *_r) in enumerate(RL, 1):
+    hdr(sm, 10, j, h)
+sm.row_dimensions[10].height = 44
+hdr(sm, 10, 46, "Rate today", 12)
+hdr(sm, 10, 47, "Pressure alone adds", 12)
+hdr(sm, 10, 48, "Job adds on top", 12)
+for i in range(NW):
+    r = SR0 + i
+    put(sm, r, 45, f"=MATCH(LARGE({smr('SM_ORD')},{i + 1}),{smr('SM_ORD')},0)", F_N, "0", border=NOB)
+    pos = f"$AS{r}"
+    ha = f"INDEX(Operating_Limits!${OC['OL_HA']}${O0}:${OC['OL_HA']}${O1},{pos})"
+    stt = f"INDEX(Operating_Limits!${OC['OL_STATUS']}${O0}:${OC['OL_STATUS']}${O1},{pos})"
+    todo = (f'=IF(C{r}<>"",IF({stt}="ABOVE LIMIT","Above its limit today: first reduce IWHP to "&FIXED({ha},0),IF(N(I{r})>=$C$6,"First raise IWHP to "&FIXED({ha},0)&" (+"&FIXED(I{r},0)&" bbl/d, no job)","Little left from pressure: the job is what adds rate"))'
+            f'&IF(B{r}="POSSIBLE","; confirm skin with a fall-off test",""),'
+            f'IF(B{r}="NO GAIN","The job adds only "&FIXED(E{r},0)&" bbl/d: "&L{r}&" limits",IF(B{r}="LIMITS MISSING","Fill in Operating_Limits first",IF(B{r}="NO DAMAGE SEEN","Nothing to remove: no job",IF(B{r}="CHECK LIMITS","See Operating_Limits","No calibrated II")))))')
+    for j, (h, key, f_) in enumerate(RL, 1):
+        v = f"=INDEX({smr('SM_WELL')},{pos})" if j == 1 else f'=IF(OR(B{r}="CANDIDATE",B{r}="POSSIBLE"),{i + 1},"")' if h == "Rank" else todo if h == "What to do" else \
+            f'=IF(C{r}<>"",SUM(E${SR0}:E{r}),"")' if j == 7 else f"=INDEX({smr(key)},{pos})"
+        c = put(sm, r, j, v, F_B if j in (3, 5) else F_CALC, f_)
+        if j in (2, 3, 4, 12):
+            c.alignment = CTR
+        elif j == 6:
+            c.alignment = Alignment(indent=1, vertical="center")
+    sm.row_dimensions[r].height = 18
+    put(sm, r, 46, f'=IF(ISNUMBER(I{r}),MIN(H{r},H{r}+I{r}),N(H{r}))', F_N, "0", border=NOB)
+    put(sm, r, 47, f"=MAX(0,N(I{r}))", F_N, "0", border=NOB)
+    put(sm, r, 48, f"=IF(ISNUMBER(I{r}),MAX(0,N(E{r})),0)", F_N, "0", border=NOB)
+note(sm, f"A{SR1 + 1}", "CANDIDATE = measured SRIT loss or your own value; these come first. POSSIBLE = the damage is only calculated from k and h. 'Adding up' assumes the wells do not affect each other and that there is enough water. Ranking is by rate only: cost and risk of the job are yours to add.")
+sb = bar_chart(sm, "Rate today, what pressure adds, and what a job adds on top", f"A{SR1 + 3}", Reference(sm, min_col=1, min_row=SR0, max_row=SR1),
+               [(Reference(sm, min_col=46, min_row=10, max_row=SR1), "1F2937"), (Reference(sm, min_col=47, min_row=10, max_row=SR1), "9EC5F4"), (Reference(sm, min_col=48, min_row=10, max_row=SR1), "257DE0")],
+               "Rate (bbl/d)", "#,##0", w=27, h=9.8, zero=True)
+sb.grouping, sb.overlap = "stacked", 100
+
+heading(sm, SK - 3, "2.  By well: evidence, and rates with and without a job", 1, SW_)
+for c1, c2, t in ((1, 6, ""), (7, 13, "Step-rate tests (SRIT_Trend)"), (14, 15, "Skin from k and h"), (16, 17, "II (bbl/d/psi)"), (18, 20, "At today's IWHP, limits ignored (bbl/d)"), (21, 26, "Within the limits (bbl/d)"),
+                  (27, 32, "PROSPER (macro 'Limits in PROSPER')"), (33, 41, "Working columns")):
+    group(sm, SK - 2, c1, c2, t)
+put_table(sm, SMC, SK - 1, SK, 44)
+for n, w in enumerate(water_wells):
+    r, cr, wr = S0 + n, CROW[w], WROW[w]
+    V = {k: f"${a}{r}" for k, a in MC.items()}
+    II, PH, PR, KF, QT, HT = (cref(k, cr) for k in ("II_CAL", "PH", "PRES", "KFRIC", "TEST_RATE", "TEST_WHP"))
+    ti, tp, td = (f"SRIT_Trend!{mat(k, n)}" for k in ("II", "PM", "DATE"))
+    best = f"MATCH({V['SM_IB']},{ti},0)"
+    cnt = V["SM_N"]
+    flow = f"(LN({wref('RE', wr)}/{wref('RW', wr)})-0.75)"
+    IA = V["SM_IA"]
+    a0, a1 = f"({HT}+{PH}-{PR})", f"({oref('OL_HLIM', w)}+{PH}-{PR})"
+    lim = f"ISNUMBER({oref('OL_QA', w)})"
+    F = {
+        "SM_WELL": f"={wref('WELL', wr)}",
+        "SM_N": f'=IF(COUNTIFS({tr("ST_WELL")},{V["SM_WELL"]},{tr("ST_DATA")},"EXAMPLE")>0,0,COUNT({ti}))',
+        # reference = highest II; from six tests on the second highest, because the highest of many tests is partly luck
+        "SM_IB": f'=IF({cnt}>=2,LARGE({ti},IF({cnt}>5,2,1)),"")',
+        "SM_DB": f'=IF({cnt}>=2,INDEX({td},{best}),"")',
+        "SM_IL": f'=IF({cnt}>=1,INDEX({ti},{cnt}),"")',
+        "SM_DL": f'=IF({cnt}>=1,INDEX({td},{cnt}),"")',
+        "SM_LOSS": f'=IF({cnt}>=2,{V["SM_IL"]}/{V["SM_IB"]}-1,"")',
+        "SM_CLEAR": f'=IF({cnt}>=2,IF({V["SM_IB"]}-{V["SM_IL"]}>SQRT(INDEX({tp},{best})^2+INDEX({tp},{cnt})^2),"YES","no"),"")',
+        "SM_S": f"={cref('SKIN_IMPL', cr)}",
+        "SM_SX": f'=IF(ISNUMBER({V["SM_S"]}),IF({flow}+$C$5>0,({flow}+{V["SM_S"]})/({flow}+$C$5),""),"")',
+        "SM_EV": f'=IF(ISNUMBER({V["SM_X"]}),"YOUR VALUE",IF({V["SM_CLEAR"]}="YES","SRIT LOSS",IF(N({V["SM_SX"]})>1,"SKIN ONLY","NONE")))',
+        "SM_R": f'=IF({V["SM_EV"]}="YOUR VALUE",{V["SM_X"]},IF({V["SM_EV"]}="SRIT LOSS",{V["SM_IB"]}/{V["SM_IL"]},IF({V["SM_EV"]}="SKIN ONLY",{V["SM_SX"]},1)))',
+        "SM_WHY": f'=IF({V["SM_EV"]}="YOUR VALUE","Your own estimate",IF({V["SM_EV"]}="SRIT LOSS","SRIT "&YEAR({V["SM_DB"]})&": II "&FIXED({V["SM_IB"]},1)&"; SRIT "&YEAR({V["SM_DL"]})&": II "&FIXED({V["SM_IL"]},1)&". Job assumed to bring it back",'
+                  f'IF(COUNTIFS({tr("ST_WELL")},{V["SM_WELL"]},{tr("ST_DATA")},"EXAMPLE")>0,"EXAMPLE tests ignored; ",IF({cnt}>=2,"SRITs show no clear loss; ","No two SRITs to compare; "))'
+                  f'&IF(ISNUMBER({V["SM_S"]}),"skin "&FIXED({V["SM_S"]},1)&" from k and h on Wells","no skin")))',
+        "SM_II": f"={II}",
+        "SM_IA": f'=IF(ISNUMBER({V["SM_II"]}),{V["SM_II"]}*{V["SM_R"]},"")',
+        "SM_Q0": f"={QT}",
+        "SM_W1": f'=IF(ISNUMBER({IA}),{model_rate(IA, KF, a0)},"")',
+        "SM_W2": f'=IF(ISNUMBER({V["SM_W1"]}),IF({V["SM_W1"]}>0,{friction_k(cr, wr, V["SM_W1"])},{KF}),"")',
+        "SM_Q1": f'=IF(ISNUMBER({V["SM_W2"]}),{model_rate(IA, V["SM_W2"], a0)},"")',
+        "SM_G0": f'=IF(ISNUMBER({V["SM_Q1"]}),{V["SM_Q1"]}-{V["SM_Q0"]},"")',
+        "SM_QA": f'=IF({lim},{oref("OL_QA", w)},"")',
+        "SM_W3": f'=IF(AND({lim},ISNUMBER({IA})),{model_rate(IA, KF, a1)},"")',
+        "SM_W4": f'=IF(ISNUMBER({V["SM_W3"]}),IF({V["SM_W3"]}>0,{friction_k(cr, wr, V["SM_W3"])},{KF}),"")',
+        "SM_W5": f'=IF(ISNUMBER({V["SM_W4"]}),{model_rate(IA, V["SM_W4"], a1)},"")',
+        "SM_W6": f'=IF(ISNUMBER({V["SM_W4"]}),{IA}*MAX(0,{oref("OL_GLIM", w)}-{PR}),"")',
+        "SM_QB": f'=IF(ISNUMBER({V["SM_W5"]}),MIN({V["SM_W5"]},{V["SM_W6"]},{oref("OL_QLIM", w)}),"")',
+        "SM_BY": f'=IF(ISNUMBER({V["SM_QB"]}),IF({V["SM_QB"]}={V["SM_W6"]},"fracture",IF({V["SM_QB"]}={V["SM_W5"]},"maximum IWHP",IF({V["SM_QB"]}={oref("OL_QV", w)},"velocity","maximum rate"))),"")',
+        "SM_HB": f'=IF(ISNUMBER({V["SM_QB"]}),IF({V["SM_BY"]}="maximum IWHP",{oref("OL_HLIM", w)},{iwhp_at(cr, wr, IA, V["SM_QB"])}),"")',
+        "SM_GP": f'=IF(ISNUMBER({V["SM_QA"]}),{V["SM_QA"]}-{V["SM_Q0"]},"")',
+        "SM_GS": f'=IF(ISNUMBER({V["SM_QB"]}),{V["SM_QB"]}-{V["SM_QA"]},"")',
+        "SM_DEC": f'=IF(NOT(ISNUMBER({V["SM_II"]})),"NO MODEL",IF({V["SM_R"]}<=1,"NO DAMAGE SEEN",IF({oref("OL_STATUS", w)}="CHECK LIMITS","CHECK LIMITS",IF(NOT(ISNUMBER({V["SM_GS"]})),"LIMITS MISSING",IF({V["SM_GS"]}>=$C$6,IF({V["SM_EV"]}="SKIN ONLY","POSSIBLE","CANDIDATE"),"NO GAIN")))))',
+        # measured or own-value candidates by gain, then skin-only ones by gain, then the others
+        "SM_ORD": f'=IF({V["SM_DEC"]}="CANDIDATE",{V["SM_GS"]},IF({V["SM_DEC"]}="POSSIBLE",{V["SM_GS"]}-1000000,IF({V["SM_DEC"]}="NO GAIN",N({V["SM_GS"]})-2000000,IF({V["SM_DEC"]}="LIMITS MISSING",N({V["SM_G0"]})-3000000,-4000000))))-ROW()/1000',
+        "SM_PG": f'=IF(AND({V["SM_STATE"]}="OK",{oref("OL_STATE", w)}="OK",ISNUMBER({V["SM_PQ"]}),ISNUMBER({oref("OL_PQ", w)})),{V["SM_PQ"]}-{oref("OL_PQ", w)},"")',
+        "SM_STATE": f'=IF({V["SM_RUN"]}="","NOT RUN",IF({V["SM_SIG"]}<>{V["SM_SIGNOW"]},"STALE",IF(LEFT({V["SM_RUN"]},7)="Stopped","FAILED","OK")))',
+        "SM_SIGNOW": f'={oref("OL_SIGNOW", w)}&"|R="&{V["SM_R"]}',
+    }
+    for j, (k, h, w_, f_) in enumerate(SMC, 1):
+        c = put(sm, r, j, F.get(k), F_IN if k == "SM_X" else F_LINK if k in ("SM_WELL", "SM_S", "SM_II", "SM_Q0", "SM_QA") or k not in F else F_N if j > 32 else F_CALC, f_, FILL_IN if k == "SM_X" else None)
+        if k in ("SM_DEC", "SM_X", "SM_EV", "SM_CLEAR", "SM_BY", "SM_STATE", "SM_N"):
+            c.alignment = CTR
+        elif k == "SM_WHY":
+            c.alignment = Alignment(indent=1, vertical="center")
+        elif k in ("SM_SIG", "SM_SIGNOW"):
+            c.alignment = Alignment(horizontal="fill")
+    sm.row_dimensions[r].height = 18
+note(sm, f"A{S1 + 1}", "'Clear loss' = the II lost since the reference test is larger than the 95 % uncertainty of both tests together. Reference = highest II of the well; with more than five tests the second highest, so that one lucky test does not decide.")
+note(sm, f"A{S1 + 2}", "Evidence used, in this order: your own value (blue field), a clear SRIT loss, skin. Good sources for your own value: the II before and after earlier jobs on SRIT_Trend.")
+for rg in (f"B{SR0}:B{SR1}", f"B{S0}:B{S1}"):
+    for v_, stl in (("CANDIDATE", GOOD), ("POSSIBLE", WARN), ("NO GAIN", NEUTRAL), ("NO DAMAGE SEEN", NEUTRAL), ("LIMITS MISSING", WARN), ("CHECK LIMITS", BAD), ("NO MODEL", BAD)):
+        chip(sm, rg, v_, stl)
+for rg in (f"D{SR0}:D{SR1}", f"D{S0}:D{S1}"):
+    for v_, stl in (("SRIT LOSS", GOOD), ("YOUR VALUE", ("E8EFFD", "1D4ED8")), ("SKIN ONLY", WARN), ("NONE", NEUTRAL)):
+        chip(sm, rg, v_, stl)
+chip(sm, f"{MC['SM_CLEAR']}{S0}:{MC['SM_CLEAR']}{S1}", "YES", SERIOUS)
+for v_, stl in STATE_CHIPS:
+    chip(sm, f"{MC['SM_STATE']}{S0}:{MC['SM_STATE']}{S1}", v_, stl)
+sm.freeze_panes = "C4"
+for ws_, blocks in ((ol, ((O0, rt, len(OLC)),)), (sm, ((SR0, SR1, len(RL)), (S0, S1, len(SMC))))):
+    for r0_, r1_, nc in blocks:
+        for row in ws_.iter_rows(min_row=r0_, max_row=r1_, max_col=nc):
+            for c in row:
+                al = copy(c.alignment)
+                al.vertical = "center"
+                c.alignment = al
+finish(sm, 90)
+
 # ---------------------------------------------------------------- 4. Date_Check: PROSPER vs native vs measured at other dates
 # Macro RunOtherDates finds its rows and columns by the grey keys (DC_* = one row per well, PT_* = one row per well and check).
 NC = 6                                                # checks (date windows), shared by all wells
@@ -2439,7 +2851,7 @@ for f_, st_ in (('F4="OK"', (None, "146C2E")), ('LEFT(F4,5)="WARN:"', WARN), ('F
                                                            font=Font(name=FONT, color=st_[1], bold=st_[0] is not None)))
 finish(lg)
 # analysis sheets directly after Calibration: summary, comparison, what-if, sensitivity, plot
-for nm in ("Well_Summary", "Comparison", "What_If", "SRIT_Analysis", "SRIT_Trend", "Date_Check"):
+for nm in ("Well_Summary", "Comparison", "What_If", "SRIT_Analysis", "SRIT_Trend", "Operating_Limits", "Stimulation", "Date_Check"):
     wb.move_sheet(nm, wb.sheetnames.index("Sensitivity") - wb.sheetnames.index(nm))
 wb.move_sheet("SRIT_Data", wb.sheetnames.index("Wells") + 1 - wb.sheetnames.index("SRIT_Data"))
 wb.calculation.fullCalcOnLoad = True

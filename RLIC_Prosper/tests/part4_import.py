@@ -46,6 +46,10 @@ check("BUG-12 cumulative continues across the old end", abs(A[1][10] - (A[0][10]
 old_last = rows("Daily_Monitor", "A1100:N1100")[0]
 check("BUG-12 old last day kept its data", old_last[:3] == tuple(dm0[-1][:3]) and old_last[12:14] == tuple(dm0[-1][12:14]), (old_last[:3], dm0[-1][:3]))
 check("BUG-12 Calibration ranges grew", f"$B${last}" in formula("Calibration", "C6"), formula("Calibration", "C6"))
+b6_ = cell("Operating_Limits", "C6"); setc("Operating_Limits", "C6", 499); doc.calculateAll()
+raw_ = rows("Daily_Monitor", f"A5:C{last}"); hot = [r[0] for r in raw_ if isinstance(r[1], float) and r[1] > 0 and isinstance(r[2], float) and r[2] > 499]
+check("Operating_Limits: violation days cover the imported dates", f"${last}" in formula("Operating_Limits", "X14") and rows("Operating_Limits", "X14:X14")[0][0] == len(hot) and rows("Operating_Limits", "Z14:Z14")[0][0] == max(hot), (formula("Operating_Limits", "X14"), rows("Operating_Limits", "X14:Z14"), len(hot)))
+setc("Operating_Limits", "C6", b6_ or ""); doc.calculateAll()
 P = rows("Plot", f"A{last}:H{last}")[0]
 check("BUG-12 Plot extended (date, actual rate)", P[0] == A[1][0] and P[1] == 7000, P)
 check("BUG-12 no formula errors in extended Daily_Monitor", errors_in("Daily_Monitor", f"A5:FZ{last}") == "", errors_in("Daily_Monitor", f"A5:FZ{last}")[:200])
@@ -138,8 +142,11 @@ doc.calculateAll()
 got = rows("Daily_Monitor", "E5:G13")
 check("V2-09 RLIC day rules: status / pressure / QC for every rule row", [tuple(g) for g in got] == [e for _, e in rule_cases], [(tuple(g), e) for g, (_, e) in zip(got, rule_cases) if tuple(g) != e])
 rng.setDataArray(b0); doc.calculateAll()
-check("no formula errors anywhere (except Plot NA gaps)", all(errors_in(sh, "A1:FZ1300") == "" for sh in ("Control", "Wells", "Daily_Monitor", "Calibration", "Sensitivity", "Prosper_Results", "Prosper_Readback") + NEW_SHEETS),
-      {sh: errors_in(sh, "A1:FZ1300")[:80] for sh in ("Wells", "Daily_Monitor", "Calibration", "Sensitivity")})
+# SRIT_Analysis and Operating_Limits: the tables end at AK / AP; the chart points to the right of them are #N/A on purpose (no point)
+AREA = {"SRIT_Analysis": "A1:AK1300", "Operating_Limits": "A1:AP1300"}
+errs = {sh: errors_in(sh, AREA.get(sh, "A1:FZ1300"))[:120] for sh in ("Control", "Wells", "Daily_Monitor", "Calibration", "Sensitivity", "Prosper_Results", "Prosper_Readback") + NEW_SHEETS}
+print("   chart points left empty on purpose:", {sh: errors_in(sh, "A1:FZ1300")[:160] for sh in AREA})
+check("no formula errors anywhere (except empty chart points)", not any(errs.values()), {k: v for k, v in errs.items() if v})
 wset("XX-1", "PRES", 2150); doc.calculateAll()
 wr_ = next(i for i, r_ in enumerate(rows("What_If", "A24:A40"), 24) if r_[0] == "XX-1")
 wv = rows("What_If", f"A{wr_}:Q{wr_}")[0]
