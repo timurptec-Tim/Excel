@@ -306,8 +306,9 @@ readme = [
     ("  WHP OUTLIER = |IWHP - median| > Control!C17; otherwise OK. Median = VALID days within 30 days before and after (Control!C29),", None),
     ("  so a long shut-in or a lasting change of rate does not turn good days into outliers. Slow losses are watched by Early_Warning.", None),
     ("Calibration eligibility = QC OK. PROSPER simulation eligibility = Day status ACTIVE and Pressure VALID.", None),
-    ("Import: a number stored as text is read as a number; for a well and date repeated anywhere in the file a value beats a blank,", None),
-    ("and between two different values the later row wins and the conflict is logged as a warning. Choke is imported when the file has it.", None),
+    ("Import: Control!C30 = IWHP unit of the file, C31 = REPLACE ALL (first real import) or UPDATE. Text, errors and negative rates become blanks.", None),
+    ("For a well and date repeated in the file a value beats a blank, and of two different values the later row is kept and logged.", None),
+    ("Every row that is not imported is counted in the Log with the reason. Other well names: type them on Wells column A first.", None),
     ("Only QC = OK days are used for calibration, model ratio, cumulative injection and Hall plot.  Gas wells use the same day rules.", None),
     ("", None),
     (f"Status data: RLIC_status_3y (DUMMY synthetic), {D0:%d-%b-%Y} to {D1:%d-%b-%Y}, {len(wells)} wells "

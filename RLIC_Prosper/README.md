@@ -1,6 +1,6 @@
 # RLIC injector well model: Excel ↔ PROSPER (OpenServer), V9
 
-V9 is a full recheck of calculations, workflows and display: see [What changed in V9](#what-changed-in-v9). V3 is the corrected standalone baseline, built before any HTML integration. V2 fixed the first audit (BUG-01 to BUG-20). V3 fixes the second audit (V2-01 to V2-09), which includes the RLIC choke-based day rules. See [What changed in V3](#what-changed-in-v3) and [What changed in V2](#what-changed-in-v2).
+V9 is a full recheck of calculations, workflows and display. The macros changed too, so **import the `.bas` again**: see [What changed in V9](#what-changed-in-v9). V3 is the corrected standalone baseline, built before any HTML integration. V2 fixed the first audit (BUG-01 to BUG-20). V3 fixes the second audit (V2-01 to V2-09), which includes the RLIC choke-based day rules. See [What changed in V3](#what-changed-in-v3) and [What changed in V2](#what-changed-in-v2).
 
 | File | What it is |
 |---|---|
@@ -59,10 +59,11 @@ All are live formulas on the other sheets. They follow the date range when an im
 ## Step-rate tests (SRIT_Data, SRIT_Analysis, SRIT_Trend)
 One test point can't separate injectivity from reservoir pressure. Several rates can: BHP = reservoir pressure + rate / II.
 
-**Entering tests.** Paste the approved steps into **SRIT_Data**, columns A to J, one row per step. Same well and same date = one test. Row order doesn't matter. There is room for 2,400 steps and 400 tests (13 wells × 2 tests a year × 15 years). Clear the ten EXAMPLE rows first. A downhole gauge pressure is optional: when given, it replaces the calculated BHP. Column J is the depth (TVD) of the gauge; leave it empty when the reading is already at mid-perf depth. `Use step? = N` leaves a step out. `CHECK ROW` marks a row that can't be used.
+**Entering tests.** Paste the approved steps into **SRIT_Data**, columns A to J, one row per step. Steps of the same well that are at most 7 days apart (SRIT_Analysis!B10) form one test, so one step a day is fine. Type 0 there for "same date only". If a test runs longer than that window, paste its rows in date order: each step then only has to be within the window of a step above it. Rows with rate 0 (shut-in readings) are kept but not used. There is room for 2,400 steps and 400 tests (13 wells × 2 tests a year × 15 years). Clear the ten EXAMPLE rows first; once a real test is there, any EXAMPLE rows left over are ignored. A downhole gauge pressure is optional: when given, it replaces the calculated BHP. Column J is the depth (TVD) of the gauge; leave it empty when the reading is already at mid-perf depth. `Use step? = N` leaves a step out. `CHECK ROW` marks a row that can't be used.
 
 **SRIT_Analysis**, for every test:
-- II and reservoir pressure, each with its 95 % uncertainty. GOOD = reservoir pressure is known within ±50 psi (B6), otherwise WEAK. Fewer than three steps give no result.
+- II and reservoir pressure, each with its 95 % uncertainty. GOOD = reservoir pressure is known within ±50 psi (B6), otherwise WEAK. Fewer than three steps give no result (TOO FEW STEPS). NOT POSSIBLE = the steps give no straight line with a positive II.
+- **MOSTLY FRICTION**: more than half (B11) of the IWHP rise between the steps is calculated tubing friction (column L of table 2). II is then the small difference of two large numbers, so the test is shown but not used. The first thing to check is the tubing ID on Wells.
 - Fracture opening: from the fourth step on, a BHP more than 25 psi (B5) below the line through the lower steps marks that step and all higher ones as `above fracture`, and they are left out of the line. With a 5 psi gauge error, this gave about 1 % false alarms and found 97 % of the openings in a simulation. An opening within the first three steps can't be seen.
 - By well: the latest test against the test before and against today's model, and what to do with Wells!PRES. Nothing is changed for you. Results from EXAMPLE rows never give advice.
 
@@ -73,7 +74,7 @@ One test point can't separate injectivity from reservoir pressure. Several rates
 What to keep in mind:
 - The straight line holds only for stabilised steps of about equal length.
 - The calculated BHP uses today's tubing and fluid on Wells for all dates. If a well was recompleted, use gauge BHP for the older tests.
-- **Surface readings only:** leave the gauge columns G and J empty. Friction is then calculated, not measured. If it is really 20 % higher, II comes out 3 to 5 % too low and reservoir pressure about 4 psi too low; at 40 % higher, 7 to 9 % and 9 psi.
+- **Surface readings only:** leave the gauge columns G and J empty. Friction is then calculated, not measured. How much an error in it matters depends on column L of table 2: with a friction part of 10 %, friction that is really 20 % higher makes II about 2 % too low; with a part of 50 %, about 20 % too low. The tubing ID is the input that decides this.
 - CO2 wells have their own sheets: AG_SRIT_Data and AG_SRIT.
 
 ## Operating limits (Operating_Limits)
@@ -124,7 +125,7 @@ With the placeholder data, a test at 1,066 to 1,199 psig is useless: 1 °F chang
 Ranks the water injectors by what a job adds **within those limits**, on top of what raising IWHP adds without a job.
 
 - Evidence, in this order: your own value (II after / II today); a clear II loss between step-rate tests; skin calculated from k and h on Wells.
-- **CANDIDATE** = your own value or a measured loss. **POSSIBLE** = skin only, always ranked after them: confirm it with a fall-off test. NO GAIN = less than C6 (500 bbl/d, assumed), usually because velocity or a maximum rate governs.
+- **NOT KNOWN** = no k and h for a skin and fewer than two usable tests, so nothing can be said. **CANDIDATE** = your own value or a measured loss. **POSSIBLE** = skin only, always ranked after them: confirm it with a fall-off test. NO GAIN = less than C6 (500 bbl/d, assumed), usually because velocity or a maximum rate governs.
 - SRIT loss: latest test against the highest II of the well, or the second highest when there are more than five tests. A loss is clear when it is larger than the 95 % uncertainty of both tests together. In a simulation with 20 tests and 5 psi gauge error, the highest test wrongly flagged 6.5 % of healthy wells and the second highest 3.3 %. The job is assumed to bring that II back.
 - The ratio is applied to today's calibrated II, so a different reservoir pressure on Wells and in the test does not distort it.
 - Not included: cost, risk, how long the effect lasts, interference between wells, and water supply.
@@ -137,7 +138,7 @@ Finds a well that is losing injectivity before its rate shows it: when IWHP is r
 - Each point is the median II of 30 days. The latest point is compared with the 12 points that ended three points earlier.
 - **WATCH** = the latest point is lower by more than 5 % (assumed) or by more than the well's own scatter allows (99 %), whichever is larger. **ALARM** = the point before was too. **DECLINING** = a clear trend of at least 5 % a year over the last 15 points. **II UP** = the same limit on the other side: a job, an open fracture or a meter fault.
 - It uses every day with a VALID pressure, not only `QC = OK`, so a day the QC calls an outlier still counts here.
-- `Months until the limit` = at this trend, with today's rate held, against the limits typed on Operating_Limits. It is empty after a sudden loss.
+- `Months until the limit` = at this trend, with today's rate held, against the limits typed on Operating_Limits. It is empty after a sudden loss. A yearly change of reservoir pressure (column C) is counted in it.
 - A rising reservoir pressure looks like a loss. Type its yearly change in column C, or enter at least four real step-rate tests: a clear trend is then used by itself.
 - C5 can be set to an older date to see what the sheet would have said then.
 - In a simulation with 1.8 to 2.8 % scatter between points, 13 healthy wells gave 0.4 to 1.4 false WATCH a year and about 0.1 false ALARM or fewer. A sudden loss of 10 % was seen at the first point in 71 to 98 % of cases, one of 15 % in at least 98 %. A loss of 5 % is often missed.
@@ -230,30 +231,61 @@ At its own test point, a calibrated PROSPER model matches by design. This sheet 
   - Sensitivity!I39 shows the run status: **NOT RUN**, **COMPLETE (5/5)**, **PARTIAL (n/5)**, **FAILED (0/5)** or **STALE**.
   - The macro records the well, the IWHP values it used and a model signature (K39). The signature is CAL_SIG_NOW plus the pushed PI and PI_STATE.
   - Any later change gives STALE and leaves Rate diff blank: a different well, different IWHP cases, inputs, the .Out file name, the input source, the PI or the PI state.
-- **Import status data:** reads a status workbook with the same layout as `RLIC_status_3y`. It overwrites only the dates present in the file, so other history is kept.
-  - A number stored as text is read as a number.
-  - For a well and date repeated **anywhere in the file** (same block, another block or another sheet), a value beats a blank. Between two different values, the later row wins and the conflict is logged.
-  - Choke (the 5th block column, headed "Choke") is imported when present. A block without it leaves the choke untouched.
+- **Import status data:** reads every table in the file whose headers stand in row 2: Well, Date, Rate, IWHP and, if present, Choke. Tables may stand side by side or on several sheets, and one table may hold several wells.
+  - **Control!C31:** `REPLACE ALL` first removes all days in the workbook; the delivered days are example data, so this is right for the first real import. The macro then sets `UPDATE`: only the days in the file change.
+  - **IWHP unit:** Control!C30 = psig or psia. A unit in the column header or in the cell itself (`600.5 psia`) goes first. psia is converted to psig (minus 14.7). C32 records the unit used, and an UPDATE in another unit is refused, so the two cannot be mixed.
+  - **Values:** a number stored as text is read as a number. Text such as `n/a`, a date, an error, a negative rate or choke, or an IWHP below −14.7 psig becomes a blank. The number of such cells is logged.
+  - **Repeated well and date**, anywhere in the file: a value beats a blank. Between two different values the later row is kept, and each conflict is logged with both values.
+  - **Rows that are not imported** are counted in the Log with the reason: empty Well cell, a well that is not in this workbook, impossible date, before the first day, after today. An empty Well cell is not filled from the row above.
+  - Dates stored as text such as 05/03/2026 are read as day/month/year, with a warning.
   - Newer dates extend Daily_Monitor and Plot first, but never past today. Rows are inserted inside the existing ranges, so every formula and chart range grows with them.
-  - Future dates, dates before the first day and unknown wells are logged.
+  - **Other well names:** type the real names on Wells (column A) before the import. Every other sheet follows. The spelling must match the file.
 - **Extend date range to today:** adds empty days up to today.
 - **Log:** every OpenServer call and its status, marked OK, WARN or error. The sheet trims itself to the newest 20,000 entries once it passes 50,000.
 - **Plot:** shows actual rate against the model rate at the measured IWHP, the injectivity ratio and a Hall plot. Use it to spot loss of injectivity.
 
 ## What changed in V9
-A recheck of V8. The macros did not change: `vba/RLIC_Prosper_Link.bas` is still the V7 file, so it need not be imported again into a workbook that already has it.
+A recheck of V8 in several rounds. **Import `vba/RLIC_Prosper_Link.bas` again** (remove the old module first), then run `InstallButtons`. If you typed real data into a V8 workbook, copy your blue and yellow cells over.
+
+**Calculations**
 
 | Item | Change |
 |---|---|
-| Daily_Monitor QC | **Fixed:** each day was compared with the median of the whole history, shut-in days included. A well shut in for more than half of the history, on on/off injection, or choked back by more than 25 % lost all its recent days as outliers and could not be calibrated. Now compared with the VALID days within ±30 days (new setting Control!C29). The synthetic status data had hidden this. |
-| Calibration, water density | **Fixed:** the density ignored temperature. BHP came out 15 psi too high at 130 °F injection temperature (II 5 % too low), 5 psi too low at 60 °F, and about 2 psi off at 95 °F. Now corrected for injection temperature and tubing pressure. |
-| SRIT_Data | The head of each step uses the temperature typed for that step (new working column SD_PH). |
-| Calibration, medians | Now over valid days only. For information, and for the friction coefficient of Early_Warning. |
-| Well_Summary | "Injected on OK days" is now "Injected in total (all days)": the old figure left out every day the QC rejected. |
-| Calibration note | Named the wrong column (CAL_SIG). It is CAL_CHECK. |
-| Display | Header rows high enough for their text, numbers that showed #### on AG_Calc, cut notes, indents Excel ignored, thousands separators for IWHP, rows centred. The SRIT_Trend charts share one time axis; wells without tests showed years up to 3970. |
+| Daily_Monitor QC | **Fixed:** each day was compared with the median of the whole history, shut-in days included. A well shut in for more than half of the history, on on/off injection, or choked back by more than 25 % lost all its recent days as outliers and could not be calibrated. Now compared with the VALID days within ±30 days (new setting Control!C29). |
+| Water density | **Fixed:** the density ignored temperature. BHP came out 15 psi too high at 130 °F injection temperature (II 5 % too low) and 5 psi too low at 60 °F. Now corrected for injection temperature and tubing pressure, also per step on SRIT_Data. |
+| Well_Summary | "Injected in total (all days)" replaces a figure that left out every day the QC rejected. |
+| Step-rate tests | **Fixed:** a test with one step a day was split into tests of one step. Steps up to 7 days apart now form one test. Shut-in rows are skipped. New result MOSTLY FRICTION: such tests were called GOOD. |
+| Early_Warning | Months until the limit now include the typed change of reservoir pressure. |
+| EXAMPLE tests | Ignored everywhere as soon as one real test exists. |
+| Missing inputs | An empty or impossible input gave `#VALUE!` or a wrong number on some sheets. Wells now has a column "Missing or impossible inputs", and the result cells stay empty or name the missing input. |
+| PROSPER beside the native model | After an input changes, old PROSPER results show `outdated` instead of a difference that means nothing. |
+| Stimulation | New decision NOT KNOWN when neither a skin nor two tests exist. |
 
-Rechecked and left as it was: friction and pressure equations, II and skin, step-rate line fits, operating limits, stimulation ranking, friction match, equation of state, and all macros.
+**Macros**
+
+| Item | Change |
+|---|---|
+| Import | Rewritten: all tables of a file, real well names, IWHP unit, REPLACE ALL / UPDATE, every refused row counted with its reason, impossible negative values refused. See [Data flow](#data-flow). |
+| Calibration kept valid | **Fixed:** saving a file while its calibration was invalid could make that calibration count as valid again. |
+| Push + calibrate with Control!C21 = N | Refused, because the inputs would not have been pushed. |
+| `.Out` files | Two wells with the same PROSPER file are refused. |
+| Numbers from PROSPER | 3.4E+35 (PROSPER's "no value") is not accepted as a result. |
+| Pull inputs | Names the fields without an Excel value instead of calling them different. |
+| Stopping a macro | Esc stops it cleanly. The calculation mode of Excel is put back as it was. |
+
+**Display:** header rows high enough for their text, numbers that showed `####`, cut notes, one shared time axis on SRIT_Trend, thousands separators.
+
+### Tested with the Ver14 dummy dataset
+Only the files that fit this workbook were used: daily status files (normal and edge cases) and step-rate tests. All 50,085 imported rate, IWHP and choke cells equal an independent reading of the files. The dashboard's guide and this workbook differ on purpose in these points:
+
+| Case | Guide | This workbook |
+|---|---|---|
+| Same well and date twice with different values (XX-19A, 5 March 2026) | Both left out | Later row kept, conflict logged |
+| IWHP typed as `600.5 psia` (XX-16A, 4 Nov 2024) | 600.5, above the 600 limit | 585.8 psig, below the limit |
+| Empty reported rate (XX-2, 3 Feb 2025) | Falls back to the PI tag | Stays empty: the PI rate is not in the file |
+| 1,650 psi with the choke at 4 % (XX-3, 6 Oct 2025) | Not active, not counted | Counted as a day above the limit |
+
+The step-rate files don't fit the 3.958 in tubing assumed on Wells: calculated friction (about 92 psi) is larger than the whole IWHP rise (about 83 psi), so most tests come out MOSTLY FRICTION. With 6.184 in, 164 of 174 are GOOD, with reservoir pressure 2,154 to 2,212 psig. **Check the real tubing ID and reservoir pressure.** The dataset itself is not in this repository.
 
 ## What changed in V8
 The macros did not change: `vba/RLIC_Prosper_Link.bas` is the V7 file.
@@ -341,7 +373,7 @@ The macros did not change: `vba/RLIC_Prosper_Link.bas` is the V7 file.
   - the deviation and equipment row indexes;
   - psig against psia;
   - the sign convention for injection rate.
-- The VBA has not been run in Excel or against a real PROSPER. It was run in LibreOffice (VBA compatibility mode) against a mock OpenServer object that simulates a water injector. `tests/part*.py` covers the V1 behaviour and one regression test per finding of both audits. Excel-only features, such as the macro buttons and the file dialog, were not exercised.
+- The VBA has not been run in Excel or against a real PROSPER. It was run in LibreOffice (VBA compatibility mode) against a mock OpenServer object that simulates a water injector. `tests/part*.py` covers every macro, with one regression test per finding of the audits. `tests/check_*.py` recalculates the workbook's results in Python, independent of its formulas; `tests/vary_inputs.py` does so with different inputs for every well. Excel-only features, such as the macro buttons and the file dialog, were not exercised.
 - Assumptions in the day rules, to confirm against the dashboard:
   - CHECK CHOKE: rate > 0, choke ≤ 5 % or missing, IWHP > 250 psig. Excluded until the choke is checked.
   - An ACTIVE day with no IWHP is PRESSURE MISSING.

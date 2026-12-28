@@ -26,6 +26,10 @@ n_log = len(logrows())
 run("PushInputs")
 check("Required = N: failed row is a warning, push completes", st("XX-1").startswith("Inputs pushed") and any("BADTAG" in str(x[3]) and str(x[5]).startswith("WARN") for x in logrows()[n_log:]), st("XX-1"))
 setc("Prosper_Map", f"G{mr}", tag0); setc("Prosper_Map", f"J{mr}", "Y")
+run("PullInputs")
+check("V9 file saved while the calibration was invalid (native II inside): restoring the tag does not make it valid again", str(res()["XX-1"]["CAL_CHECK"]).startswith("INVALID: .Out file changed") and cal()["XX-1"]["PI_STATE"] == "OUTDATED", res()["XX-1"]["CAL_CHECK"])
+run("CalibratePI")
+check("V9 recalibrated -> CURRENT", res()["XX-1"]["CAL_CHECK"] == "OK" and cal()["XX-1"]["PI_STATE"] == "CURRENT", (res()["XX-1"]["CAL_CHECK"], cal()["XX-1"]["PI_STATE"]))
 
 # ---- BUG-06: current PI cannot be read -> calibration not started
 mp = map_row("PUSH", "PI", "WATER"); ptag0 = cell("Prosper_Map", f"G{mp}")
