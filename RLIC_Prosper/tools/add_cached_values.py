@@ -69,7 +69,7 @@ try:
                 x, k = cell_re.subn(fill(calc[sheet_xml[item.filename]]), x)
                 n += k
                 data = x.encode()
-            zout.writestr(item, data)
+            zout.writestr(item, data, compresslevel=9)
     zin.close()
     shutil.move(out, SRC)
     print(f"cached values written for {n} formula cells in {os.path.basename(SRC)}")

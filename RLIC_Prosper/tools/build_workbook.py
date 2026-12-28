@@ -292,7 +292,8 @@ readme = [
     ("v = q*5.615/86400 / (pi/4 * (ID/12)^2);  Re = 1488 rho v (ID/12) / mu;  f = 0.25 / log10(e/3.7ID + 5.74/Re^0.9)^2 (Swamee-Jain).", None),
     ("dPf = FM * f * (L/D) * rho v^2 / (2*32.174) / 144.   Injector: Pwf = IWHP + Ph - dPf.", None),
     ("Injectivity: q = II * (Pwf - Pres).  Calibrated II = q_test / (Pwf_test - Pres).", None),
-    ("Daily model rate at measured IWHP: with k = dPf/q^2 at the test rate, q = (sqrt(1 + 4 II^2 k A) - 1) / (2 II k), A = IWHP + Ph - Pres.", None),
+    ("Rate at a given IWHP: q = 2 A / (1/II + sqrt(1/II^2 + 4 k A)), A = IWHP + Ph - Pres, k = dPf/q^2 at the test rate;", None),
+    ("  then three times more with k at the last rate. The same equation is used on every sheet.", None),
     ("Theoretical II = k h / (141.2 Bw mu (ln(re/rw) - 0.75 + S)).  Implied skin solves the same equation for S using calibrated II.", None),
     ("Hall plot: cumulative sum of (Pwf - Pres) * 1 day versus cumulative injected volume; slope increase = loss of injectivity.", None),
     ("CO2 wells: Peng-Robinson equation of state with volume correction, wellhead to mid-perf with an energy balance: see Acid_Gas_EOS.", None),
@@ -685,6 +686,27 @@ def cref(key, row, absolute=True):
     return f"Calibration!${CL(CK[key])}${row}" if absolute else f"{CL(CK[key])}{row}"
 
 
+def friction_k(cr, wr, q):
+    """Friction coefficient dP / q^2 at rate q: the calibrated one, corrected for the friction factor at that rate."""
+    re_ = f"({cref('RE_NO', cr)}*{q}/{cref('TEST_RATE', cr)})"
+    return f"{cref('KFRIC', cr)}*0.25/LOG10({wref('TBG_ROUGH', wr)}/(3.7*{wref('TBG_ID', wr)})+5.74/{re_}^0.9)^2/{cref('FDARCY', cr)}"
+
+
+def model_rate_at(ii, cr, wr, a_, corrections=3):
+    """Native rate for injectivity ii and a_ = IWHP + head - Pres: first with the friction of the test rate, then three times with the friction at the last rate.
+    Root of k*q^2 + q/ii = a, written so that the friction coefficient k appears only once. Off by at most 0.02 % at any rate; one correction alone: up to 0.5 % at twice the test rate."""
+    root = lambda k_: f"2*{a_}/(1/{ii}+SQRT(1/{ii}^2+4*{k_}*{a_}))"
+    k_ = cref("KFRIC", cr)
+    for _ in range(corrections):
+        k_ = friction_k(cr, wr, f"({root(k_)})")
+    return f"IF({a_}<=0,0,{root(k_)})"
+
+
+def working_rate(ii, cr, wr, a_):
+    """Rate after two corrections, for sheets that show the working: the next column takes the friction at this rate, the result is then corrected three times."""
+    return model_rate_at(ii, cr, wr, a_, 2)
+
+
 for n, w in enumerate(wells):
     r = 6 + n
     CROW[w] = r
@@ -836,10 +858,8 @@ for w in wells:
                                                                  "Cum inj OK (bbl)", "Hall sum (psi.d)"))
         pwf = f"{CL(b + o_pwf)}{r}"
         mdl = f"{CL(b + o_mdl)}{r}"
-        dm.cell(r, b + o_pwf, f'=IF(AND({Q}="OK",ISNUMBER({K})),{P}+{PH}-{K}*{R}^2,"")').number_format = "#,##0.0"
-        dm.cell(r, b + o_mdl, f'=IF(AND({Q}="OK",ISNUMBER({II}),ISNUMBER({K})),'
-                              f'IF({P}+{PH}-{PRES}<=0,0,IF({K}<=0,{II}*({P}+{PH}-{PRES}),'
-                              f'(SQRT(1+4*{II}^2*{K}*({P}+{PH}-{PRES}))-1)/(2*{II}*{K}))),"")'
+        dm.cell(r, b + o_pwf, f'=IF(AND({Q}="OK",ISNUMBER({K})),{P}+{PH}-{friction_k(cr, WROW[w], R)}*{R}^2,"")').number_format = "#,##0.0"
+        dm.cell(r, b + o_mdl, f'=IF(AND({Q}="OK",ISNUMBER({II}),ISNUMBER({K})),{model_rate_at(II, cr, WROW[w], f"({P}+{PH}-{PRES})")},"")'
                 ).number_format = "#,##0"
         dm.cell(r, b + o_rat, f'=IF(AND(ISNUMBER({mdl}),N({mdl})>0),{R}/{mdl},"")').number_format = "0.000"
         prev_c = f"{CL(b + o_cum)}{r - 1}" if i else "0"
@@ -975,23 +995,20 @@ chip_if(se, f"I4:N{3 + NQ}", "ISNA(I4)", (None, "B8C2CF"))
 put(se, 4 + len(lab), 1, f'=IF(ISNUMBER($B$8),"","No calibrated II: "&IF(INDEX(Wells!${CL(WK["MISSING"])}:${CL(WK["MISSING"])},$B$10)="","no test point, or BHP not above Pres","missing on Wells: "&INDEX(Wells!${CL(WK["MISSING"])}:${CL(WK["MISSING"])},$B$10)))',
     Font(name=FONT, size=9, bold=True, color="C2410C"), border=NOB).alignment = Alignment(indent=1)
 finish(se)
-se.cell(OR0 + 8, 4, "Native: solved by interpolating the VLP and IPR curves on the rate grid (first crossing). "
+se.cell(OR0 + 8, 4, "Native: where the VLP and IPR curves meet, from the same equation as What_If. "
         "PROSPER columns G, H and J are written by the macro.").font = F_N
 se.cell(OR0 + 9, 4, "Rate diff is blank when the run is STALE (other well, IWHP cases, inputs, .Out file or PI). Run result: COMPLETE = every case calculated, PARTIAL = some failed, FAILED = none.").font = F_N
 for j in range(len(WHPS)):
     r = OR0 + 2 + j
     vc = CL(10 + j)
     put(se, r, 4, f"={vc}$2", F_LINK, "0")
-    # diff = VLP - IPR, decreasing with q.  find last index where diff>=0, interpolate.
-    diff = f"(${vc}$4:${vc}${3 + NQ}-$I$4:$I${3 + NQ})"
-    k = f"SUMPRODUCT(--({diff}>=0))"
-    q1 = f"INDEX($D$4:$D${3 + NQ},{k})"
-    q2 = f"INDEX($D$4:$D${3 + NQ},{k}+1)"
-    d1 = f"(INDEX(${vc}$4:${vc}${3 + NQ},{k})-INDEX($I$4:$I${3 + NQ},{k}))"
-    d2 = f"(INDEX(${vc}$4:${vc}${3 + NQ},{k}+1)-INDEX($I$4:$I${3 + NQ},{k}+1))"
-    dlast = f"(INDEX(${vc}$4:${vc}${3 + NQ},{NQ})-INDEX($I$4:$I${3 + NQ},{NQ}))"
-    put(se, r, 5, f'=IFERROR(IF({k}=0,0,IF({k}>={NQ},IF({dlast}=0,INDEX($D$4:$D${3 + NQ},{NQ}),"> grid"),'
-                  f'{q1}+({q2}-{q1})*{d1}/({d1}-{d2}))),"")', fmt="#,##0")
+    # same equation as What_If: friction of the test rate first, then three times the friction at the last rate
+    sx = lambda key: f"INDEX(Calibration!${CL(CK[key])}:${CL(CK[key])},$B$5)"
+    a_ = f"(D{r}+$B$7-$B$6)"
+    root = lambda k_: f"2*{a_}/(1/$B$8+SQRT(1/$B$8^2+4*{k_}*{a_}))"
+    kq = lambda q_: f"{sx('KFRIC')}*0.25/LOG10($B$12/(3.7*$B$11)+5.74/({sx('RE_NO')}*({q_})/$B$16)^0.9)^2/{sx('FDARCY')}"
+    k2 = kq(root(kq(root(kq(root(sx('KFRIC')))))))
+    put(se, r, 5, f'=IF(AND(ISNUMBER($B$8),ISNUMBER(D{r})),IF({a_}<=0,0,{root(k2)}),"")', fmt="#,##0")
     put(se, r, 6, f'=IF(ISNUMBER(E{r}),$B$6+E{r}/$B$8,"")', fmt="#,##0")
     put(se, r, 7, None, F_LINK, "#,##0")
     put(se, r, 8, None, F_LINK, "#,##0")
@@ -1165,8 +1182,13 @@ def bar_chart(ws, title, anchor, cats, series, ytitle, fmt, horizontal=False, w=
 
 
 def model_rate(ii, k_, a_):
-    """Native rate for injectivity ii, friction coefficient k_ and a_ = IWHP + head - Pres (same equation as Daily_Monitor)."""
+    """Native rate for injectivity ii, friction coefficient k_ and a_ = IWHP + head - Pres ."""
     return f"IF({a_}<=0,0,IF({k_}<=0,{ii}*{a_},(SQRT(1+4*{ii}^2*{k_}*{a_})-1)/(2*{ii}*{k_})))"
+
+
+def total_label(cells, n, short=""):
+    """Name of a total row; when a well has no test data the row says how many wells it adds."""
+    return f'=IF(COUNT({cells})={n},"All water injectors",COUNT({cells})&" of {n} wells{short}")'
 
 
 # ---------------------------------------------------------------- 1. Well_Summary
@@ -1209,7 +1231,7 @@ for n, w in enumerate(wells):
         c.alignment = CTR if v == "n/a" or j in (4, 19) else Alignment(vertical="center")
     su.row_dimensions[r].height = 18
 ST = SG + 1
-put(su, ST, 1, "All water injectors", F_B)
+put(su, ST, 1, total_label(f"E{S0}:E{S1}", S1 - S0 + 1, " have a test rate"), F_B)
 for j in range(2, len(SCOLS) + 1):
     put(su, ST, j, None, F_B)
 for j, fmt in ((5, "#,##0"), (7, "0.0%"), (18, "#,##0")):
@@ -1264,9 +1286,9 @@ def period(w, a, b):
     return f'{DATES},">="&{a},{DATES},"<="&{b},{drng(w, "QC")},"OK"'
 
 
-def period_ii(cr, q, p):
+def period_ii(cr, wr, q, p):
     """II on period averages; equals Calibration!II_CAL when the period is the calibration window."""
-    den = f"({p}+{cref('PH', cr)}-{cref('KFRIC', cr)}*{q}^2-{cref('PRES', cr)})"
+    den = f"({p}+{cref('PH', cr)}-{friction_k(cr, wr, q)}*{q}^2-{cref('PRES', cr)})"
     return f'IF(AND(ISNUMBER({q}),ISNUMBER({cref("KFRIC", cr)}),ISNUMBER({cref("PRES", cr)})),IF({den}>0,{q}/{den},""),"")'
 
 
@@ -1286,7 +1308,7 @@ for n, w in enumerate(wells):
         put(cp, r, c0, f"=COUNTIFS({period(w, a, b)})", F_CALC, "0")
         put(cp, r, c0 + 1, f'=IF({nn}>=MAX(1,$B$7),AVERAGEIFS({drng(w, "Rate")},{period(w, a, b)}),"")', F_CALC, rf)
         put(cp, r, c0 + 2, f'=IF({nn}>=MAX(1,$B$7),AVERAGEIFS({drng(w, "IWHP")},{period(w, a, b)}),"")', F_CALC, "#,##0")
-        put(cp, r, c0 + 3, "n/a" if gas else "=" + period_ii(cr, qq, pp), F_N if gas else F_CALC, "0.00")
+        put(cp, r, c0 + 3, "n/a" if gas else "=" + period_ii(cr, WROW[w], qq, pp), F_N if gas else F_CALC, "0.00")
     both = f"AND(ISNUMBER(C{r}),ISNUMBER(G{r}))"
     put(cp, r, 10, f'=IF({both},G{r}-C{r},"")', F_CALC, ("+#,##0.0;-#,##0.0;0.0" if gas else "+#,##0;-#,##0;0"))
     put(cp, r, 11, f'=IF({both},IF(C{r}>0,G{r}/C{r}-1,""),"")', F_CALC, "+0.0%;-0.0%;0.0%")
@@ -1299,7 +1321,7 @@ for n, w in enumerate(wells):
         ii2 = f"AND(ISNUMBER(E{r}),ISNUMBER(I{r}))"
         a2 = f"(H{r}+{cref('PH', cr)}-{cref('PRES', cr)})"
         put(cp, r, 13, f'=IF({ii2},I{r}/E{r}-1,"")', F_CALC, "+0.0%;-0.0%;0.0%")
-        put(cp, r, 14, f'=IF({ii2},{model_rate(f"E{r}", cref("KFRIC", cr), a2)}-C{r},"")', F_CALC, "+#,##0;-#,##0;0")
+        put(cp, r, 14, f'=IF({ii2},{model_rate_at(f"E{r}", cr, WROW[w], a2)}-C{r},"")', F_CALC, "+#,##0;-#,##0;0")
         put(cp, r, 15, f'=IF({ii2},J{r}-N{r},"")', F_CALC, "+#,##0;-#,##0;0")
         put(cp, r, 16, f'=IF({ii2},IF(M{r}<-$B$8,"LOSS",IF(M{r}>$B$8,"GAIN","STABLE")),"NOT ENOUGH DATA")', F_CALC)
     for c_ in range(5, 17):
@@ -1331,7 +1353,7 @@ for n, w in enumerate(water_wells):
         ok_ = f"COUNTIFS({crit})>=MAX(1,$B$7)"
         put(cp, r, 2 + k, f'=IF({ok_},AVERAGEIFS({drng(w, "Rate")},{crit}),"")', F_CALC, "#,##0")
         put(cp, r, 6 + k, f'=IF({ok_},AVERAGEIFS({drng(w, "IWHP")},{crit}),"")', F_CALC, "0")
-        put(cp, r, 10 + k, "=" + period_ii(cr, f"{CL(2 + k)}{r}", f"{CL(6 + k)}{r}"), F_CALC, "0.00")
+        put(cp, r, 10 + k, "=" + period_ii(cr, WROW[w], f"{CL(2 + k)}{r}", f"{CL(6 + k)}{r}"), F_CALC, "0.00")
     put(cp, r, 14, f'=IF(AND(ISNUMBER(J{r}),COUNT(K{r}:M{r})>0),LOOKUP(9.9E+307,K{r}:M{r})/J{r}-1,"")', F_CALC, "+0.0%;-0.0%;0.0%")
 note(cp, f"A{YR1 + 1}", "A year with fewer OK days than the minimum above stays blank. The latest year may be incomplete.")
 
@@ -1413,8 +1435,8 @@ for n, w in enumerate(water_wells):
         p_ = f"{CL(2 + j)}${K_ + 3}"
         a_ = f"({p_}+{PH}-{PR})"
         q0, k1 = f"{CL(2 + j)}{k}", f"{CL(9 + j)}{k}"
-        # pass 1: friction coefficient of the test rate; pass 2: friction factor updated at the pass-1 rate
-        put(wi, k, 2 + j, f'=IF(AND(ISNUMBER({II}),ISNUMBER({KF})),{model_rate(II, KF, a_)},"")', F_CALC, "#,##0")
+        # rate after two friction corrections, friction at that rate, then the final rate (corrected three times)
+        put(wi, k, 2 + j, f'=IF(AND(ISNUMBER({II}),ISNUMBER({KF})),{working_rate(II, cr, wr, a_)},"")', F_CALC, "#,##0")
         re_ = f"({cref('RE_NO', cr)}*{q0}/{cref('TEST_RATE', cr)})"
         put(wi, k, 9 + j, f'=IF(ISNUMBER({q0}),IF({q0}>0,{KF}*0.25/LOG10({wref("TBG_ROUGH", wr)}/(3.7*{wref("TBG_ID", wr)})+5.74/{re_}^0.9)^2/{cref("FDARCY", cr)},{KF}),"")',
             F_CALC, "0.000E+00")
@@ -1426,7 +1448,7 @@ for n, w in enumerate(water_wells):
     put(wi, r, 9, f'=IF(AND(ISNUMBER(P{k}),ISNUMBER(Q{k})),Q{k}-P{k},"")', F_CALC, "+#,##0;-#,##0;0")
     put(wi, r, 10, f'=IF(ISNUMBER(I{r}),IF(P{k}>0,I{r}/P{k},""),"")', F_CALC, "+0.0%;-0.0%;0.0%")
     put(wi, r, 11, f'=IF(ISNUMBER(I{r}),RANK(I{r},$I${G0}:$I${G1}),"")', F_CALC, "0").alignment = CTR
-put(wi, G1 + 1, 1, "All water injectors", F_B)
+put(wi, G1 + 1, 1, total_label(f"B{G0}:B{G1}", NW), F_B)
 for j in range(2, 12):
     put(wi, G1 + 1, j, f"=SUM({CL(j)}{G0}:{CL(j)}{G1})" if j in (2, 4, 5, 6, 7, 8, 9) else None, F_B, "+#,##0;-#,##0;0" if j == 9 else "#,##0")
 for j in range(1, 12):
@@ -1515,9 +1537,9 @@ bar_chart(wi, "Change of II when one input is wrong", f"E{T_0 + 1}", Reference(w
           "Change of II", "0%", horizontal=True, w=20, h=7.5)
 note(wi, f"A{U0 - 1}", "Working rows for the ranking above")
 
-heading(wi, K_, "Working: friction updated at each rate (feeds table 1)", 1, WW)
+heading(wi, K_, "Working: friction corrected three times (feeds table 1)", 1, WW)
 group(wi, K_ + 1, 1, 1, "")
-for c1, c2, t in ((2, 8, "Pass 1: rate with the test-rate friction (bbl/d)"), (9, 15, "Pass 2: friction coefficient at that rate"), (16, 17, "Final rate (bbl/d)")):
+for c1, c2, t in ((2, 8, "Rate, friction corrected twice (bbl/d)"), (9, 15, "Friction coefficient at that rate"), (16, 17, "Final rate (bbl/d)")):
     group(wi, K_ + 1, c1, c2, t)
 hdr(wi, K_ + 3, 1, "IWHP (psig)")
 for j in range(7):
@@ -1767,8 +1789,8 @@ for n, w in enumerate(water_wells):
     put(sa, r, 13, f'=IF(ISNUMBER(G{r}),G{r}-L{r},"")', F_CALC, "+#,##0;-#,##0;0")
     put(sa, r, 14, f"={cref('II_CAL', cr)}", F_LINK, "0.0")
     PH, KF = cref("PH", cr), cref("KFRIC", cr)
-    put(sa, r, 15, f'=IF(AND(ISNUMBER(E{r}),ISNUMBER({KF})),{model_rate(f"E{r}", KF, f"($B$7+{PH}-G{r})")},"")', F_CALC, "#,##0")
-    put(sa, r, 16, f'=IF(AND(ISNUMBER(N{r}),ISNUMBER({KF})),{model_rate(f"N{r}", KF, f"($B$7+{PH}-L{r})")},"")', F_CALC, "#,##0")
+    put(sa, r, 15, f'=IF(AND(ISNUMBER(E{r}),ISNUMBER({KF})),{model_rate_at(f"E{r}", cr, wr, f"($B$7+{PH}-G{r})")},"")', F_CALC, "#,##0")
+    put(sa, r, 16, f'=IF(AND(ISNUMBER(N{r}),ISNUMBER({KF})),{model_rate_at(f"N{r}", cr, wr, f"($B$7+{PH}-L{r})")},"")', F_CALC, "#,##0")
     put(sa, r, 17, f'=IF(AND(ISNUMBER(O{r}),ISNUMBER(P{r})),O{r}-P{r},"")', F_CALC, "+#,##0;-#,##0;0")
     put(sa, r, 18, f'=IF({has},{tx("ST_FWHP")},"")', F_CALC, "0")
     put(sa, r, 19, f'=IF(D{r}="NO TEST","",IF(D{r}="NONE USABLE",IF(COUNTIFS({tl("ST_WELL")},$A{r},{tl("ST_RESULT")},"MOSTLY FRICTION")>0,"Friction is most of the IWHP rise: check tubing ID","No straight line possible: see table 2"),IF(D{r}="EXAMPLE","Example data: replace with a real test",IF(D{r}<>"GOOD","Weak test: do not change inputs on this alone",'
@@ -2118,8 +2140,8 @@ OLC = [("OL_WELL", "Well", 12, None), ("OL_STATUS", "Status", 18, None), ("OL_FG
        ("OL_PH", "Allowed IWHP (psig)", 10, "#,##0"), ("OL_PQ", "Allowed rate", 10, "#,##0"), ("OL_PB", "BHP (psig)", 9, "#,##0"), ("OL_PBY", "Limited by", 15, None),
        ("OL_PD", "Rate against native", 10, "+0.0%;-0.0%;0.0%"), ("OL_STATE", "PROSPER run", 11, None), ("OL_RUN", "Run result", 30, None), ("OL_TIME", "Run time", 17, "dd-mmm-yyyy hh:mm"),
        ("OL_SIG", "Model at the run", 10, None), ("OL_SIGNOW", "Model now", 10, None),
-       ("OL_W1", "Rate at max. IWHP, pass 1", 10, "#,##0"), ("OL_W2", "Friction coefficient", 10, "0.00E+00"), ("OL_HF", "IWHP at the fracture limit", 10, "0"), ("OL_QLIM", "Lowest rate limit", 10, "#,##0"),
-       ("OL_SD", "SRIT with an opening", 11, "dd-mmm-yyyy"), ("OL_SP", "Held without opening (psig)", 10, "#,##0"), ("OL_GN", "Gradient from which the maximum IWHP limits first (psi/ft)", 13, "0.000")]
+       ("OL_W1", "Rate at max. IWHP, before last step", 10, "#,##0"), ("OL_W2", "Friction coefficient", 10, "0.00E+00"), ("OL_HF", "IWHP at the fracture limit", 10, "0"), ("OL_QLIM", "Lowest rate limit", 10, "#,##0"),
+       ("OL_SD", "SRIT with an opening", 11, "dd-mmm-yyyy;;"), ("OL_SP", "Held without opening (psig)", 10, "#,##0"), ("OL_GN", "Gradient from which the maximum IWHP limits first (psi/ft)", 13, "0.000")]
 OC = {k: CL(i) for i, (k, *_r) in enumerate(OLC, 1)}
 SMC = [("SM_WELL", "Well", 12, None), ("SM_DEC", "Decision", 18, None), ("SM_X", "Your value: II after / II today", 11, "0.00"), ("SM_EV", "Evidence", 15, None), ("SM_R", "II after / II today, used", 11, "0.00"),
        ("SM_WHY", "What the evidence says", 74, None),
@@ -2132,7 +2154,7 @@ SMC = [("SM_WELL", "Well", 12, None), ("SM_DEC", "Decision", 18, None), ("SM_X",
        ("SM_GP", "Pressure alone adds", 10, "+#,##0;-#,##0;0"), ("SM_GS", "Job adds on top", 10, "+#,##0;-#,##0;0"),
        ("SM_PH", "IWHP after job (psig)", 10, "0"), ("SM_PQ", "Allowed rate after job", 10, "#,##0"), ("SM_PG", "Job adds on top", 10, "+#,##0;-#,##0;0"), ("SM_STATE", "PROSPER run", 11, None),
        ("SM_RUN", "Run result", 30, None), ("SM_TIME", "Run time", 17, "dd-mmm-yyyy hh:mm"), ("SM_SIG", "Model at the run", 10, None), ("SM_SIGNOW", "Model now", 10, None),
-       ("SM_W1", "Today's IWHP, pass 1", 10, "#,##0"), ("SM_W2", "Friction coefficient", 10, "0.00E+00"), ("SM_W3", "Max. IWHP, pass 1", 10, "#,##0"), ("SM_W4", "Friction coefficient", 10, "0.00E+00"),
+       ("SM_W1", "Today's IWHP, before last step", 10, "#,##0"), ("SM_W2", "Friction coefficient", 10, "0.00E+00"), ("SM_W3", "Max. IWHP, before last step", 10, "#,##0"), ("SM_W4", "Friction coefficient", 10, "0.00E+00"),
        ("SM_W5", "Rate at max. IWHP", 10, "#,##0"), ("SM_W6", "Rate at the fracture limit", 10, "#,##0"), ("SM_ORD", "Order", 13, "0")]
 MC = {k: CL(i) for i, (k, *_r) in enumerate(SMC, 1)}
 ALL_W = water_wells + gas_wells
@@ -2146,12 +2168,6 @@ S0, S1 = SK + 1, SK + NW
 
 def oref(key, w):
     return f"Operating_Limits!${OC[key]}${OROW[w]}"
-
-
-def friction_k(cr, wr, q):
-    """Friction coefficient dP / q^2 at rate q: the calibrated one, corrected for the friction factor at that rate."""
-    re_ = f"({cref('RE_NO', cr)}*{q}/{cref('TEST_RATE', cr)})"
-    return f"{cref('KFRIC', cr)}*0.25/LOG10({wref('TBG_ROUGH', wr)}/(3.7*{wref('TBG_ID', wr)})+5.74/{re_}^0.9)^2/{cref('FDARCY', cr)}"
 
 
 def iwhp_at(cr, wr, ii, q):
@@ -2727,6 +2743,7 @@ for i in range(NPR):
     put(ge, r, 5, f"={es('TS')}+{i}/{NPR - 1}*({_ps('Wells', 'TRES')}-{es('TS')})", F_CALC, "0.0")
 heading(ge, E_MAP - 3, "6.  Phase check: where gas and liquid can stand together", 1, 12)
 note(ge, f"A{E_MAP - 2}", "Dark frame = nearest to today's test point. Between the two-phase cells and high pressure lies the dense phase: heavy like a liquid, but one phase. Never let the wellhead fall into the two-phase cells.")
+note(ge, f"A{E_MAP - 1}", "At the warm tip of the range a cell can still say 'one' within 2 degF of the edge. The pressure in row 'One phase at any temperature above' of table 1 covers this: keep the IWHP above it.")
 for n, w in enumerate(gas_wells):
     mt = map_top(n)
     ge.row_dimensions[mt].height = 28
@@ -3040,11 +3057,12 @@ for w in ALL_W:
     past = lambda cond: f"({rate_}>0)*({cond})"
     if not gas:
         a_ = f"({V['OL_HLIM']}+{PH}-{PR})"
+        bhp_ = f"{whp_}+{PH}-{friction_k(cr, wr, f'(ABS({rate_})+({rate_}=0))')}*{rate_}^2"      # + (rate = 0): no division by zero on days without rate
         F.update({
             "OL_G": f"={cref('PWF_TEST', cr)}",
             "OL_GR": f'=IF(ISNUMBER({V["OL_G"]}),({V["OL_G"]}+14.7)/{wref("TVD_PERF", wr)},"")',
             "OL_QF": f'=IF(AND(ISNUMBER({II}),ISNUMBER({V["OL_GLIM"]})),{II}*MAX(0,{V["OL_GLIM"]}-{PR}),"")',
-            "OL_W1": f'=IF(AND(ISNUMBER({II}),ISNUMBER({V["OL_HLIM"]})),{model_rate(II, KF, a_)},"")',
+            "OL_W1": f'=IF(AND(ISNUMBER({II}),ISNUMBER({V["OL_HLIM"]})),{working_rate(II, cr, wr, a_)},"")',
             "OL_W2": f'=IF(ISNUMBER({V["OL_W1"]}),IF({V["OL_W1"]}>0,{friction_k(cr, wr, V["OL_W1"])},{KF}),"")',
             "OL_QH": f'=IF(ISNUMBER({V["OL_W2"]}),{model_rate(II, V["OL_W2"], a_)},"")',
             "OL_QV": f'=IF(ISNUMBER({cref("RHO", cr)}),$C$8/SQRT({cref("RHO", cr)})*PI()/4*({wref("TBG_ID", wr)}/12)^2*86400/5.615,"")',
@@ -3055,9 +3073,9 @@ for w in ALL_W:
             "OL_GA": f'=IF(ISNUMBER({V["OL_QA"]}),{PR}+{V["OL_QA"]}/{II},"")',
             "OL_GN": f'=IF(AND(ISNUMBER({V["OL_QH"]}),ISNUMBER({II})),({PR}+{V["OL_QH"]}/{II}+$C$7+14.7)/{wref("TVD_PERF", wr)},"")',
             "OL_HF": f'=IF(ISNUMBER({V["OL_QF"]}),{iwhp_at(cr, wr, II, V["OL_QF"])},"")',
-            "OL_NG": f'=IF(AND(ISNUMBER({V["OL_GLIM"]}),ISNUMBER({KF})),IFERROR(SUMPRODUCT({past(f"{whp_}+{PH}-{KF}*{rate_}^2>{V["OL_GLIM"]}")}),"check data"),"")',
+            "OL_NG": f'=IF(AND(ISNUMBER({V["OL_GLIM"]}),ISNUMBER({KF})),IFERROR(SUMPRODUCT({past(f"{bhp_}>{V["OL_GLIM"]}")}),"check data"),"")',
             "OL_LAST": f'=IF(N({V["OL_NH"]})+N({V["OL_NG"]})>0,IFERROR(MAX(SUMPRODUCT(MAX({past(f"{whp_}>IF(ISNUMBER({V["OL_HLIM"]}),{V["OL_HLIM"]},1000000)")}*{DATES})),'
-                       f'SUMPRODUCT(MAX({past(f"{whp_}+N({PH})-N({KF})*{rate_}^2>IF(ISNUMBER({V["OL_GLIM"]}),{V["OL_GLIM"]},1000000)")}*{DATES}))),""),"")',
+                       f'IF(AND(ISNUMBER({V["OL_GLIM"]}),ISNUMBER({KF})),SUMPRODUCT(MAX({past(f"{bhp_}>{V["OL_GLIM"]}")}*{DATES})),0)),""),"")',
             "OL_PD": f'=IF(AND({V["OL_STATE"]}="OK",ISNUMBER({V["OL_PQ"]}),N({V["OL_QA"]})>0),{V["OL_PQ"]}/{V["OL_QA"]}-1,"")',
             "OL_STATUS": f'=IF(NOT(ISNUMBER({II})),"NO MODEL",IF(AND(ISNUMBER({V["OL_GLIM"]}),N({V["OL_GLIM"]})<={PR}),"CHECK LIMITS",'
                          f'IF(OR({over("OL_G", "OL_GLIM")},{over("OL_H", "OL_HLIM")},{over("OL_Q", "OL_QLIM")}),"ABOVE LIMIT",IF(NOT(ISNUMBER({V["OL_QA"]})),"LIMITS MISSING",IF({V["OL_QA"]}<=0,"CHECK LIMITS","OK")))))',
@@ -3112,10 +3130,12 @@ for w in ALL_W:
             c.alignment = Alignment(horizontal="fill")
     ol.row_dimensions[r].height = 18
 rt = O2 + 1
-put(ol, rt, 1, "All water injectors", F_B)
+_kq = f"{OC['OL_Q']}{O0}:{OC['OL_Q']}{O1}"
+put(ol, rt, 1, total_label(_kq, NW), F_B)
 for j, (k, *_r) in enumerate(OLC[:OW], 1):
     if k in ("OL_Q", "OL_QA", "OL_DQ"):
-        put(ol, rt, j, f'=IF(COUNT({CL(j)}{O0}:{CL(j)}{O1})={NW},SUM({CL(j)}{O0}:{CL(j)}{O1}),"")', F_B, OLC[j - 1][3])
+        # allowed rate and rate left only when they cover the same wells as today's rate
+        put(ol, rt, j, f'=IF(AND(COUNT({_kq})>0,COUNT({CL(j)}{O0}:{CL(j)}{O1})=COUNT({_kq})),SUM({CL(j)}{O0}:{CL(j)}{O1}),"")', F_B, OLC[j - 1][3])
     ol.cell(rt, j).fill, ol.cell(rt, j).border = FILL_CARD, Border(top=Side(style="thin", color=NAVY))
 note(ol, f"A{rt + 1}", "Allowed rates use today's II and reservoir pressure, so they hold only while the injectivity stays as calibrated. CO2 wells: rates in MMscf/d, model on Acid_Gas_EOS. "
                        "The history includes outlier days: check those for a gauge error first.")
@@ -3287,12 +3307,12 @@ for n, w in enumerate(water_wells):
         "SM_II": f"={II}",
         "SM_IA": f'=IF(ISNUMBER({V["SM_II"]}),{V["SM_II"]}*{V["SM_R"]},"")',
         "SM_Q0": f"={QT}",
-        "SM_W1": f'=IF(ISNUMBER({IA}),{model_rate(IA, KF, a0)},"")',
+        "SM_W1": f'=IF(ISNUMBER({IA}),{working_rate(IA, cr, wr, a0)},"")',
         "SM_W2": f'=IF(ISNUMBER({V["SM_W1"]}),IF({V["SM_W1"]}>0,{friction_k(cr, wr, V["SM_W1"])},{KF}),"")',
         "SM_Q1": f'=IF(ISNUMBER({V["SM_W2"]}),{model_rate(IA, V["SM_W2"], a0)},"")',
         "SM_G0": f'=IF(ISNUMBER({V["SM_Q1"]}),{V["SM_Q1"]}-{V["SM_Q0"]},"")',
         "SM_QA": f'=IF({lim},{oref("OL_QA", w)},"")',
-        "SM_W3": f'=IF(AND({lim},ISNUMBER({IA})),{model_rate(IA, KF, a1)},"")',
+        "SM_W3": f'=IF(AND({lim},ISNUMBER({IA})),{working_rate(IA, cr, wr, a1)},"")',
         "SM_W4": f'=IF(ISNUMBER({V["SM_W3"]}),IF({V["SM_W3"]}>0,{friction_k(cr, wr, V["SM_W3"])},{KF}),"")',
         "SM_W5": f'=IF(ISNUMBER({V["SM_W4"]}),{model_rate(IA, V["SM_W4"], a1)},"")',
         "SM_W6": f'=IF(ISNUMBER({V["SM_W4"]}),{IA}*MAX(0,{oref("OL_GLIM", w)}-{PR}),"")',
@@ -3406,7 +3426,10 @@ for n, w in enumerate(water_wells):
     clear_p = f"ABS(SLOPE({tp},{td}))>TINV(0.05,COUNT({tp})-2)*STEYX({tp},{td})/SQRT(DEVSQ({td}))"
     MQ = cref("MED_RATE", cr)
     ID, MU, RHO = wref("TBG_ID", wr), wref("MU_W", wr), cref("RHO", cr)
-    vel = f"({MQ}*5.615/86400/(PI()/4*({ID}/12)^2))"
+    vel = lambda q: f"({q}*5.615/86400/(PI()/4*({ID}/12)^2))"
+    # tubing friction (psi) at rate q; does not depend on a calibration window that may be empty after a loss
+    dpf = lambda q: (f'{wref("FRIC_MULT", wr)}*0.25/LOG10({wref("TBG_ROUGH", wr)}/(3.7*{ID})+5.74/(1488*{RHO}*{vel(q)}*({ID}/12)/{MU})^0.9)^2*({wref("MD_PERF", wr)}/({ID}/12))'
+                     f'*{RHO}*{vel(q)}^2/(2*32.174)/144')
     for key, r0 in EM.items():
         put(ew, r0 + 1 + n, 1, f"={wref('WELL', wr)}", F_LINK, border=NOB)
     for k in range(NBK):
@@ -3414,7 +3437,7 @@ for n, w in enumerate(water_wells):
         cell_ = lambda key: f"{CL(c_)}{EM[key] + 1 + n}"
         put(ew, EM["DAYS"] + 1 + n, c_, f'=COUNTIFS({DATES},">"&({end}-$C$6),{DATES},"<="&{end},{drng(w, "Pressure")},"VALID")', F_N, "0", border=NOB)
         inside = f"({DATES}>{end}-$C$6)*({DATES}<={end})*{ok_}"
-        for key, x in (("II", f"{q_}/({p_}+{PH}-{VA['EW_K']}*{q_}^2-{PR}-{VA['EW_PU']}/365.25*({DATES}-{t_end}))"), ("RATE", q_), ("IWHP", p_)):
+        for key, x in (("II", f"{q_}/({p_}+{PH}-{dpf(q_)}-{PR}-{VA['EW_PU']}/365.25*({DATES}-{t_end}))"), ("RATE", q_), ("IWHP", p_)):
             array(ew, EM[key] + 1 + n, c_, f'=IF({cell_("DAYS")}>=$C$7,IFERROR(MEDIAN(IF({inside},{x})),""),"")')
             put(ew, EM[key] + 1 + n, c_, ew.cell(EM[key] + 1 + n, c_).value, F_N, EMT[key][1], border=NOB)
         put(ew, EM["MID"] + 1 + n, c_, f'=IF(ISNUMBER({cell_("II")}),{end}-$C$6/2,"")', F_N, "0", border=NOB)
@@ -3432,8 +3455,8 @@ for n, w in enumerate(water_wells):
         "EW_WELL": f"={wref('WELL', wr)}",
         "EW_PU": f'=IF(ISNUMBER({V["EW_PT"]}),{V["EW_PT"]},IF({V["EW_PS"]}="SRITs",SLOPE({tp},{td})*365.25,0))',
         "EW_PS": f'=IF(ISNUMBER({V["EW_PT"]}),"your value",IF(AND({exa}=0,COUNT({tp})>=4),IFERROR(IF({clear_p},"SRITs","constant"),"constant"),"constant"))',
-        # friction at the median rate of the whole history: does not depend on a calibration window that may be empty after a loss
-        "EW_K": f'=IF(AND(ISNUMBER({RHO}),ISNUMBER({PR}),ISNUMBER({MQ})),{wref("FRIC_MULT", wr)}*0.25/LOG10({wref("TBG_ROUGH", wr)}/(3.7*{ID})+5.74/(1488*{RHO}*{vel}*({ID}/12)/{MU})^0.9)^2*({wref("MD_PERF", wr)}/({ID}/12))*{RHO}*{vel}^2/(2*32.174)/144/{MQ}^2,"")',
+        # at the rate of the latest point; without one, at the median rate of the whole history
+        "EW_K": f'=IF(AND(ISNUMBER({RHO}),ISNUMBER({PR}),ISNUMBER({MQ})),IF(N({V["EW_Q"]})>0,{dpf(V["EW_Q"])}/N({V["EW_Q"]})^2,{dpf(MQ)}/{MQ}^2),"")',
         "EW_DAYS": f"={em('DAYS', n, 0, 0)}",
         "EW_II": f"={em('II', n, 0, 0)}", "EW_Q": f"={em('RATE', n, 0, 0)}", "EW_H": f"={em('IWHP', n, 0, 0)}",
         "EW_N": f"=COUNT({ref})",
@@ -3709,7 +3732,7 @@ PCOLS = [("PT_WELL", "Well"), ("PT_NO", "Check"), ("PT_FROM", "From"), ("PT_TO",
          ("PT_INCAL", "In calibration window?"), ("PT_NATIVE", "Native rate"), ("PT_NPWF", "Native Pwf (psig)"), ("PT_PR_RATE", "PROSPER rate"),
          ("PT_PR_BHP", "PROSPER BHP (psig)"), ("PT_EPR", "PROSPER vs measured"), ("PT_ENAT", "Native vs measured"), ("PT_EPN", "PROSPER vs native"),
          ("PT_DBHP", "BHP difference (psi)"), ("PT_MEANS", "What it means"), ("PT_RUN", "Run"), ("PT_USED", "IWHP used"),
-         ("PT_Q1", "Working: rate, pass 1"), ("PT_K", "Working: friction"), ("PT_A1", "Working"), ("PT_A2", "Working"), ("PT_A3", "Working")]
+         ("PT_Q1", "Working: rate before last step"), ("PT_K", "Working: friction"), ("PT_A1", "Working"), ("PT_A2", "Working"), ("PT_A3", "Working")]
 PC = {k: CL(i) for i, (k, _) in enumerate(PCOLS, 1)}
 DC = {k: CL(i) for i, (k, _) in enumerate(DCOLS, 1)}
 for cols, hr, kr in ((DCOLS, V_ + 2, VK), (PCOLS, Q_ + 2, QK)):
@@ -3746,7 +3769,7 @@ for n, w in enumerate(wells):
         else:
             II, PH, PR, KF = cref("II_CAL", cr), cref("PH", cr), cref("PRES", cr), cref("KFRIC", cr)
             a_ = f"({P['PT_WHP']}+{PH}-{PR})"
-            put(dc, r, 20, f'=IF(AND(ISNUMBER({P["PT_WHP"]}),ISNUMBER({II}),ISNUMBER({KF})),{model_rate(II, KF, a_)},"")', F_N, "#,##0")
+            put(dc, r, 20, f'=IF(AND(ISNUMBER({P["PT_WHP"]}),ISNUMBER({II}),ISNUMBER({KF})),{working_rate(II, cr, wr, a_)},"")', F_N, "#,##0")
             q1 = P["PT_Q1"]
             put(dc, r, 21, f'=IF(ISNUMBER({q1}),IF({q1}>0,{KF}*0.25/LOG10({wref("TBG_ROUGH", wr)}/(3.7*{wref("TBG_ID", wr)})+5.74/({cref("RE_NO", cr)}*{q1}/{cref("TEST_RATE", cr)})^0.9)^2/{cref("FDARCY", cr)},{KF}),"")',
                 F_N, "0.00E+00")

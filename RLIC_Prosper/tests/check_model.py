@@ -28,10 +28,10 @@ def friction(q, X, dens):
     f = darcy(re_, X["TBG_ROUGH"], d); return v, re_, f, X["FRIC_MULT"] * f * (X["MD_PERF"] / (d / 12)) * dens * v * v / (2 * 32.174) / 144
 
 
-def solve(f, hi=2e5):                                                       # f falls with q; returns the rate where f = 0
+def solve(f, hi=2e5, n=200):                                                       # f falls with q; returns the rate where f = 0
     if f(0) <= 0: return 0.0
     lo = 0.0
-    for _ in range(200):
+    for _ in range(n):
         m = (lo + hi) / 2; lo, hi = (m, hi) if f(m) > 0 else (lo, m)
     return lo
 
@@ -52,14 +52,14 @@ for w, X in W.items():
     dens = rho(X, p); head = dens / 144 * X["TVD_PERF"]; v, re_, f, dpf = friction(q, X, dens); pwf = p + head - dpf; II = q / (pwf - X["PRES"]) if pwf > X["PRES"] else None
     ln = math.log(X["RE"] / X["RW"]) - .75; kh = X["PERM"] * X["HEIGHT"] / (141.2 * X["BW"] * X["MU_W"])
     for k, e in dict(RHO=dens, PH=head, VEL=v, RE_NO=re_, FDARCY=f, DPF=dpf, PWF_TEST=pwf, DP_RES=pwf - X["PRES"], II_CAL=II, KFRIC=dpf / q ** 2, II_THEORY=kh / ln, SKIN_IMPL=kh / II - ln if II else None).items(): near(f"{w} {k}", c[k], e)
-    kf = dpf / q ** 2; cum = hall = 0; M[w] = (X, dens, head, II, col, a)
+    cum = hall = 0; M[w] = (X, dens, head, II, col, a)
     for r in body:
         good = r[col["QC"]] == "OK"; day = f"{w} {r[0]:%d-%b-%Y}"
-        pw = r[a + 1] + head - kf * r[a] ** 2 if good else None
-        mod = solve(lambda x: II * (r[a + 1] + head - kf * x * x - X["PRES"]) - x) if good and II else None
+        pw = r[a + 1] + head - friction(r[a], X, dens)[3] if good else None
+        mod = solve(lambda x: II * (r[a + 1] + head - (friction(x, X, dens)[3] if x else 0) - X["PRES"]) - x, 5e4, 40) if good and II else None      # friction at every rate tried
         if good: cum += r[a]; hall += pw - X["PRES"]
         for name, e in (("Pwf native (psig)", pw), ("Model rate @IWHP", mod), ("Actual / model", r[a] / mod if mod else None), ("Cum inj OK (bbl)", cum), ("Hall sum (psi.d)", hall)):
-            near(f"{day} {name}", r[col[name]], e, 1e-5)
+            near(f"{day} {name}", r[col[name]], e, 2e-4 if "odel" in name else 1e-6)       # the sheet corrects the friction three times: model rate within 0.02 %
 sel = wb["Control"]["C18"].value; X, dens, head, II, col, a = M[sel]
 P = list(wb["Plot"].iter_rows(min_row=5, max_row=4 + len(body), max_col=8, values_only=True)); ratio = [r[col["Actual / model"]] for r in body]
 for i, (r, b) in enumerate(zip(P, body)):
@@ -75,8 +75,7 @@ for r in S[3:36]:
 worst = 0
 for r, c in zip(S[40:45], cases):
     e = solve(lambda q: c + head - (friction(q, X, dens)[3] if q else 0) - X["PRES"] - q / II)
-    if e > S[35][3]: near(f"operating point {c}", r[4], "> grid"); continue
-    worst = max(worst, abs(r[4] / e - 1) if e else 0); near(f"operating point {c}", r[4], e, 2e-3); near(f"operating BHP {c}", r[5], X["PRES"] + r[4] / II)
+    worst = max(worst, abs(r[4] / e - 1) if e else 0); near(f"operating point {c}", r[4], e, 2e-4); near(f"operating BHP {c}", r[5], X["PRES"] + r[4] / II)
 for b in bad[:20]: print("  DIFF", b)
-print(f"check_model: {n} values compared, {len(bad)} different; operating points by interpolation within {100 * worst:.3f} % of the exact solution")
+print(f"check_model: {n} values compared, {len(bad)} different; operating points within {100 * worst:.3f} % of the exact solution")
 sys.exit(1 if bad else 0)

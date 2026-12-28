@@ -58,7 +58,7 @@ def ii(q, p, X):
 
 def rate(p, X, i):
     lo, hi = 0.0, 1e5
-    for _ in range(100):
+    for _ in range(45):
         m = (lo + hi) / 2
         lo, hi = (m, hi) if p + head(X)[1] - fric(m, X) - X["PRES"] - m / i > 0 else (lo, m)
     return lo
@@ -94,9 +94,8 @@ for r, w in enumerate(WEL, 13):
         near(f"cmp {w} {nm}", g, e)
     if w in water:
         ia, ib = ii(qa, pa, WEL[w]), ii(qb, pb, WEL[w])
-        near(f"cmp {w} IIa", v[4], ia, 5e-4); near(f"cmp {w} IIb", v[8], ib, 5e-4); near(f"cmp {w} dII", v[12], ib / ia - 1, abs_=5e-4)
-        # the sheet keeps the friction coefficient of the test point: up to 0.1 % of the rate
-        near(f"cmp {w} by IWHP", v[13], rate(pb, WEL[w], ia) - qa, abs_=max(3.0, 1e-3 * qa)); near(f"cmp {w} parts add up", v[13] + v[14], qb - qa)
+        near(f"cmp {w} IIa", v[4], ia); near(f"cmp {w} IIb", v[8], ib); near(f"cmp {w} dII", v[12], ib / ia - 1)
+        near(f"cmp {w} by IWHP", v[13], rate(pb, WEL[w], ia) - qa, abs_=2e-4 * qa); near(f"cmp {w} parts add up", v[13] + v[14], qb - qa)
         near(f"cmp {w} result", v[15], "LOSS" if ib / ia - 1 < -flag else "GAIN" if ib / ia - 1 > flag else "STABLE")
 top = next(c.row for c in cp["A"] if c.value == "Year starting")
 for r, w in enumerate(water, top + 1):
@@ -106,27 +105,25 @@ for r, w in enumerate(water, top + 1):
         d = ok_days(w, a, a.replace(year=a.year + 1) - dt.timedelta(1))
         e = (st.mean(x[1] for x in d), st.mean(x[2] for x in d)) if len(d) >= low else (None, None)
         near(f"year {w} {k} q", v[1 + k], e[0]); near(f"year {w} {k} p", v[5 + k], e[1])
-        near(f"year {w} {k} II", v[9 + k], ii(*e, WEL[w]) if e[0] else None, 6e-4)      # head at the calibration IWHP, not at that of the year
+        near(f"year {w} {k} II", v[9 + k], ii(*e, WEL[w]) if e[0] else None)
         if e[0]: got.append(ii(*e, WEL[w]))
-    near(f"year {w} change", v[13], got[-1] / got[0] - 1, abs_=8e-4)
+    near(f"year {w} change", v[13], got[-1] / got[0] - 1)
 top = next(c.row for c in cp["A"] if str(c.value).startswith("Limit for"))
 for r, w in enumerate(water, top + 1):
-    v = [c.value for c in cp[r]]; d = [x for x in DAY[w] if x[4] == "OK"]; T = test[w][0]; i = ii(*test[w], WEL[w]); K = fric(T, WEL[w]) / T ** 2
-    m = []
-    for x in d:
-        a = x[2] + head(WEL[w])[1] - WEL[w]["PRES"]; m.append((math.sqrt(1 + 4 * i * i * K * a) - 1) / (2 * i * K))   # daily model: fixed friction coefficient
+    v = [c.value for c in cp[r]]; d = [x for x in DAY[w] if x[4] == "OK"]; T = test[w][0]; i = ii(*test[w], WEL[w])
+    m = [rate(x[2], WEL[w], i) for x in d]
     e = [x[1] / y - 1 for x, y in zip(d, m)]; me, mc = st.mean(map(abs, e)), st.mean(abs(x[1] / T - 1) for x in d)
     mx, my = st.mean(x[1] for x in d), st.mean(m)
     rr = sum((x[1] - mx) * (y - my) for x, y in zip(d, m)) / math.sqrt(sum((x[1] - mx) ** 2 for x in d) * sum((y - my) ** 2 for y in m))
     for nm, g, x in (("n", v[1], len(d)), ("bias", v[2], st.mean(e)), ("typical", v[3], me), ("5%", v[4], sum(abs(x) <= .05 for x in e) / len(e)),
                      ("10%", v[5], sum(abs(x) <= .10 for x in e) / len(e)), ("constant", v[6], mc), ("better", v[7], "YES" if me < mc else "NO"), ("corr", v[8], rr)):
-        near(f"fit {w} {nm}", g, x)
+        near(f"fit {w} {nm}", g, x, abs_=dict(bias=2e-4, typical=2e-4, corr=1e-3).get(nm, 1.5 / len(d) if "%" in nm else 1e-6))      # one day may sit on the 5 or 10 % line
 # ---------------------------------------------------------------- What_If
 wi = wb["What_If"]; ps = [wi.cell(9, c).value for c in range(4, 9)]; p0, dp = wi["B5"].value, wi["B6"].value
 gains = {w: rate(p0 + dp, WEL[w], ii(*test[w], WEL[w])) - rate(p0, WEL[w], ii(*test[w], WEL[w])) for w in water}
 for r, w in enumerate(water, 10):
     v = [c.value for c in wi[r]]; i = ii(*test[w], WEL[w])
-    for p, g in zip(ps, v[3:8]): near(f"if {w} rate@{p}", g, rate(p, WEL[w], i), 5e-4)       # the sheet updates the friction factor once per rate
+    for p, g in zip(ps, v[3:8]): near(f"if {w} rate@{p}", g, rate(p, WEL[w], i), 2e-4)       # the sheet corrects the friction three times
     near(f"if {w} gain", v[8], gains[w], abs_=1.5); near(f"if {w} gain%", v[9], gains[w] / rate(p0, WEL[w], i), abs_=3e-4)
     lo, hi = 1 + sum(g > gains[w] + 1.5 for g in gains.values()), sum(g > gains[w] - 1.5 for g in gains.values()); near(f"if {w} rank", v[10], min(max(v[10], lo), hi))   # wells within 1.5 bbl/d may swap
 top = next(c.row for c in wi["A"] if str(c.value).startswith("Test size")); size = [wi.cell(top, 5 + 2 * k).value for k in range(6)]
@@ -140,10 +137,10 @@ for r, w in enumerate(water, top + 2):
             X = dict(WEL[w]); X[key] = X[key] * size[k] ** sg if key == "TBG_ROUGH" else max(0, X[key] + sg * size[k]) if key == "SAL_PPM" else X[key] + sg * size[k]
             i = ii(*test[w], X); e = i / base - 1 if i else "impossible"; eff[w].append(e)
             near(f"inp {w} {key} {sg:+d}", v[4 + 2 * k + j], e, abs_=1e-6)
-    mag = [max(abs(x) if x != "impossible" else 99 for x in eff[w][2 * k:2 * k + 2]) for k in range(6)]
+    mag = [max(abs(x) if x != "impossible" else math.inf for x in eff[w][2 * k:2 * k + 2]) for k in range(6)]
     near(f"inp {w} most important", v[16], NAME[mag.index(max(mag))])
 sel = next(c.row for c in wi["A"] if str(c.value).startswith("Well (from")); w = wi.cell(sel, 2).value
-order = sorted(range(6), key=lambda k: -max(abs(x) if x != "impossible" else 99 for x in eff[w][2 * k:2 * k + 2]))
+order = sorted(range(6), key=lambda k: -max(abs(x) if x != "impossible" else math.inf for x in eff[w][2 * k:2 * k + 2]))
 for i, k in enumerate(order):
     near(f"rank {i} name", wi.cell(sel + 2 + i, 1).value, NAME[k]); near(f"rank {i} low", wi.cell(sel + 2 + i, 2).value, eff[w][2 * k]); near(f"rank {i} high", wi.cell(sel + 2 + i, 3).value, eff[w][2 * k + 1])
 # ---------------------------------------------------------------- Date_Check (measured and native side; PROSPER needs a run)

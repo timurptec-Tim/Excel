@@ -2,7 +2,7 @@
 Usage: python3 tests/check_limits.py <workbook.xlsx> <filled copy to write.xlsx>
 Every limit governs at least one well. The physics is solved by bisection with the friction factor updated at every rate.
 """
-import sys, math, os, subprocess, statistics as st, datetime as dt
+import sys, math, os, re, subprocess, statistics as st, datetime as dt
 import openpyxl
 from water import rho as density
 
@@ -89,27 +89,43 @@ def near(what, got, exp, rel=1e-6, abs_=1e-6):
     if not ok: bad.append((what, got, exp))
 
 
+def words(what, got, exp, tol=1.01):                                          # a sentence: same words, numbers within the rounding of the model
+    global n; n += 1; num = r"[+-]?\d[\d,]*\.?\d*"; f = lambda t: ([float(x.replace(",", "")) for x in re.findall(num, t)], re.sub(num, "#", t)); (a, x), (b, y) = f(str(got)), f(exp)
+    if x != y or any(abs(i - j) > max(tol, 4e-4 * abs(j)) for i, j in zip(a, b)): bad.append((what, got, exp))
+
+
 def allowed(i, X, g, h, qv, qm):
     c = [("fracture", i * max(0, g - X["PRES"])), ("maximum IWHP", rate(h, X, i)), ("velocity", qv)] + ([("maximum rate", qm)] if qm else [])
     by, q = min(c, key=lambda x: x[1]); return q, by, X["PRES"] + q / i - head(X) + fric(q, X), dict(c)
 
 
 gains, tier = {}, {}
+bars = {r[0]: (r[45], r[46]) for r in v["Operating_Limits"].iter_rows(min_row=14, max_row=28, max_col=47, values_only=True)}
+EXAMPLES = {r[0] for r in v["SRIT_Data"].iter_rows(min_row=6, values_only=True) if r[0] and any(isinstance(x, str) and x.startswith("EXAMPLE") for x in r[:12])}
 for w in water:
     X, o, s = WEL[w], O[w], S[w]; hist = T.get(w, [])
     qt, pt = o["OL_Q"], o["OL_H"]; g = pt + head(X) - fric(qt, X); dp = g - X["PRES"]; i = qt / dp if dp > 0 else None
     op = [t for t in hist if t[3] is not None]; typed = FG.get(w, FG0) * X["TVD_PERF"] - 14.7; fp = min(typed, op[-1][3]) if op else typed
     G, H = fp - MARGIN, HM.get(w, H0); qv = C / math.sqrt(rho(X)) * math.pi / 4 * (X["TBG_ID"] / 12) ** 2 * 86400 / 5.615; qm = QM.get(w)
     near(f"{w} BHP today", o["OL_G"], g); near(f"{w} allowed BHP", o["OL_GLIM"], G); near(f"{w} source", o["OL_SRC"], f"SRIT {op[-1][0].year}" if op and op[-1][3] < typed else "gradient"); near(f"{w} max IWHP", o["OL_HLIM"], H)
-    days = [(d, p > H, p + head(X) - fric(qt, X) / qt ** 2 * q * q > G) for d, q, p in raw[w] if isinstance(q, (int, float)) and q > 0 and isinstance(p, (int, float))]
+    days = [(d, p > H, p + head(X) - fric(q, X) > G) for d, q, p in raw[w] if isinstance(q, (int, float)) and q > 0 and isinstance(p, (int, float))]
     near(f"{w} days above IWHP", o["OL_NH"], sum(a for _, a, _ in days)); near(f"{w} days above BHP", o["OL_NG"], sum(b for *_, b in days) if i or dp <= 0 else None)
     near(f"{w} last day", o["OL_LAST"], max((d for d, a, b in days if a or b), default=None)); near(f"{w} velocity", o["OL_QV"], qv)
+    near(f"{w} fracture pressure", o["OL_FP"], fp); near(f"{w} gradient today", o["OL_GR"], (g + 14.7) / X["TVD_PERF"]); near(f"{w} test with an opening", (o["OL_SD"] if o["OL_SD"] not in (0, dt.time(0)) else None, o["OL_SP"] or None) if not op else o["OL_SD"], (None, None) if not op else op[-1][0])
+    if op: near(f"{w} held without opening", o["OL_SP"], op[-1][3])
+    near(f"{w} runs", (o["OL_STATE"], s["SM_STATE"]), ("NOT RUN", "NOT RUN")); near(f"{w} rate for the job", s["SM_Q0"], qt); near(f"{w} chart, today", bars[w][0], qt)
+    if not i: words(f"{w} advice", o["OL_DO"], "No calibrated II: check the test point and Pres on Calibration"); near(f"{w} chart, allowed", bars[w][1], 0)
     if not i: near(f"{w} status", o["OL_STATUS"], "NO MODEL"); near(f"{w} decision", s["SM_DEC"], "NO MODEL"); near(f"{w} no rate", o["OL_QA"], None); continue
     q, by, h, each = allowed(i, X, G, H, qv, qm)
     stat = "CHECK LIMITS" if G <= X["PRES"] else "ABOVE LIMIT" if g > G or pt > H or qt > min(qv, qm or 9e9) else "OK"
     near(f"{w} status", o["OL_STATUS"], stat); near(f"{w} allowed rate", o["OL_QA"], q, 2e-4); near(f"{w} limited by", o["OL_BY"], by); near(f"{w} allowed IWHP", o["OL_HA"], h, abs_=.15)
-    near(f"{w} rate at max IWHP", o["OL_QH"], each["maximum IWHP"], 5e-4); near(f"{w} rate at fracture", o["OL_QF"], each["fracture"]); near(f"{w} allowed BHP reached", o["OL_GA"], X["PRES"] + q / i, abs_=.15)
+    near(f"{w} rate at max IWHP", o["OL_QH"], each["maximum IWHP"], 2e-4); near(f"{w} rate at fracture", o["OL_QF"], each["fracture"]); near(f"{w} allowed BHP reached", o["OL_GA"], X["PRES"] + q / i, abs_=.15)
     near(f"{w} rate left", o["OL_DQ"], q - qt, abs_=2.5); near(f"{w} IWHP left", o["OL_DH"], h - pt, abs_=.15)
+    near(f"{w} IWHP at the fracture limit", o["OL_HF"], X["PRES"] + each["fracture"] / i - head(X) + (fric(each["fracture"], X) if each["fracture"] else 0), abs_=.15); near(f"{w} lowest rate limit", o["OL_QLIM"], min(qv, qm or 9e9)); near(f"{w} gradient, IWHP first", o["OL_GN"], (X["PRES"] + each["maximum IWHP"] / i + MARGIN + 14.7) / X["TVD_PERF"], 2e-4)
+    near(f"{w} chart, allowed", bars[w][1], q, 2e-4); near(f"{w} allowed rate for the job", s["SM_QA"], q, 2e-4)
+    words(f"{w} advice", o["OL_DO"], "The well could not inject within these limits: check them and Wells!PRES" if stat == "CHECK LIMITS" else
+          (f"BHP is {g - G:.0f} psi above the allowed BHP" if g > G else f"IWHP is {pt - H:.0f} psi above the maximum" if pt > H else "Rate is above the maximum rate" if qm and qt > qm else "Velocity is above the erosional limit") + f": reduce IWHP to {h:.0f}" if stat == "ABOVE LIMIT" else
+          f"At its limit ({by})" if h - pt < 1 else f"IWHP can go to {h:.0f} (+{q - qt:,.0f} bbl/d), then {by} limits", 3)
     worst = max(worst, abs(o["OL_QH"] / each["maximum IWHP"] - 1))
     # stimulation: evidence, ratio, rates
     II = [t[1] for t in hist]; L = math.log(X["RE"] / X["RW"]) - .75; skin = X["PERM"] * X["HEIGHT"] / (141.2 * X["BW"] * X["MU_W"] * i) - L; ratio, ev = 1.0, "NONE"
@@ -120,18 +136,36 @@ for w in water:
     if w in MINE: ratio, ev = MINE[w], "YOUR VALUE"
     elif clear: ratio, ev = ref / II[-1], "SRIT LOSS"
     elif (L + skin) / (L + SKIN) > 1: ratio, ev = (L + skin) / (L + SKIN), "SKIN ONLY"
+    near(f"{w} latest test", (s["SM_DL"] or None, None if not II else abs(s["SM_IL"] / II[-1] - 1) < 1e-5), (hist[-1][0], True) if II else (None, None)); near(f"{w} skin ratio", s["SM_SX"], (L + skin) / (L + SKIN), 1e-5); near(f"{w} II today", s["SM_II"], i)
+    words(f"{w} why", s["SM_WHY"], "Your own estimate" if ev == "YOUR VALUE" else f"SRIT {hist[II.index(ref)][0].year}: II {ref:.1f}; SRIT {hist[-1][0].year}: II {II[-1]:.1f}. Job assumed to bring it back" if ev == "SRIT LOSS" else
+          ("EXAMPLE tests ignored; " if w in EXAMPLES else "SRITs show no clear loss; " if len(II) >= 2 else "No two SRITs to compare; ") + f"skin {skin:.1f} from k and h on Wells", .11)
     near(f"{w} tests", s["SM_N"], len(II)); near(f"{w} skin", s["SM_S"], skin, abs_=1e-5); near(f"{w} evidence", s["SM_EV"], ev); near(f"{w} ratio", s["SM_R"], ratio, 1e-5); near(f"{w} II after", s["SM_IA"], i * ratio, 1e-5)
-    q1 = rate(pt, X, i * ratio); near(f"{w} gain today's IWHP", s["SM_G0"], q1 - qt, abs_=2.5)
+    q1 = rate(pt, X, i * ratio); near(f"{w} gain today's IWHP", s["SM_G0"], q1 - qt, abs_=2.5); near(f"{w} rate today's IWHP", s["SM_Q1"], q1, 2e-4)
     qb, by2, h2, _ = allowed(i * ratio, X, G, H, qv, qm)
     near(f"{w} after job", s["SM_QB"], qb, 2e-4); near(f"{w} after limited by", s["SM_BY"], by2); near(f"{w} IWHP after", s["SM_HB"], h2, abs_=.2); near(f"{w} pressure adds", s["SM_GP"], q - qt, abs_=2.5); near(f"{w} job adds", s["SM_GS"], qb - q, abs_=4)
     dec = "NO DAMAGE SEEN" if ratio <= 1 else "CHECK LIMITS" if stat == "CHECK LIMITS" else ("POSSIBLE" if ev == "SKIN ONLY" else "CANDIDATE") if qb - q >= SMALL else "NO GAIN"
     near(f"{w} decision", s["SM_DEC"], dec)
     if dec in ("CANDIDATE", "POSSIBLE"): gains[w], tier[w] = qb - q, dec
+for w, h in (("XX-3", 1190), ("XX-4", 1400)): near(f"{w} last day above its maximum", O[w]["OL_LAST"], max((d for d, q, p in raw[w] if isinstance(q, (int, float)) and q > 0 and isinstance(p, (int, float)) and p > h), default=None))
 near("XX-3 status", (O["XX-3"]["OL_STATUS"], O["XX-3"]["OL_NH"]), ("ABOVE LIMIT", sum(1 for _, q, p in raw["XX-3"] if q and p and p > 1190))); near("XX-4 status (equation of state: see check_acidgas.py)", (O["XX-4"]["OL_STATUS"], O["XX-4"]["OL_BY"], O["XX-4"]["OL_HA"]), ("OK", "maximum IWHP", 1400)); near("XX-4 allowed BHP", O["XX-4"]["OL_GLIM"], .75 * 6500 - 14.7 - 100)
 top = [r for r in v["Stimulation"].iter_rows(min_row=11, max_row=23, max_col=15, values_only=True)]; order = sorted(gains, key=lambda w: (tier[w] != "CANDIDATE", -gains[w])); total = 0
 for k, w in enumerate(order):
     total += gains[w]; near(f"rank {k + 1}", (top[k][0], top[k][1], top[k][2]), (w, tier[w], k + 1)); near(f"rank {k + 1} adding up", top[k][6], total, abs_=20)
 near("others have no rank", {r[2] for r in top[len(order):]} <= {None, ""}, True); near("every well once", sorted(r[0] for r in top), sorted(water))
+for r in v["Stimulation"].iter_rows(min_row=11, max_row=23, max_col=48, values_only=True):       # the ranked list repeats the table by well; bars: today (or what is allowed, if less), pressure, job
+    w, s, o = r[0], S[r[0]], O[r[0]]; near(f"ranked {w}", r[7:9] + r[9:15] + (r[4], r[3]), tuple(s[k] for k in ("SM_Q0", "SM_GP", "SM_QB", "SM_HB", "SM_BY", "SM_II", "SM_IA", "SM_G0", "SM_GS", "SM_EV")))
+    a = o["OL_QA"]; near(f"ranked {w} bars", tuple(round(x, 3) for x in r[45:48]), tuple(round(x, 3) for x in ((min(s["SM_Q0"], a), max(0, a - s["SM_Q0"]), max(0, s["SM_GS"])) if isinstance(a, (int, float)) else (s["SM_Q0"], 0, 0))))
+    dec, small = s["SM_DEC"], f"{s['SM_GP'] or 0:,.0f}"; near(f"ranked {w} decision", r[1], dec)
+    words(f"ranked {w} advice", r[5], (f"Above its limit today: first reduce IWHP to {o['OL_HA']:.0f}" if o["OL_STATUS"] == "ABOVE LIMIT" else f"First raise IWHP to {o['OL_HA']:.0f} (+{small} bbl/d, no job)" if s["SM_GP"] >= SMALL else "Little left from pressure: the job is what adds rate") + ("; confirm skin with a fall-off test" if dec == "POSSIBLE" else "") if dec in ("CANDIDATE", "POSSIBLE") else
+          {"NO GAIN": f"The job adds only {s['SM_GS'] or 0:,.0f} bbl/d: {s['SM_BY']} limits", "LIMITS MISSING": "Fill in Operating_Limits first", "NO DAMAGE SEEN": "Nothing to remove: no job"}.get(dec, r[5]))
+# envelope chart of the selected well
+ol = v["Operating_Limits"]; w = "XX-17"; X, o = WEL[w], O[w]; etop = next(c.row for c in ol["AW"] if c.value == "IWHP"); i = o["OL_Q"] / (o["OL_G"] - X["PRES"]); pts = [(ol.cell(etop + 1 + k, 49).value, ol.cell(etop + 1 + k, 50).value) for k in range(21)]
+near("envelope well", next(c.value for c in ol["H"] if c.value == w), w); near("envelope last rate", pts[-1][1], 1.15 * max(x for x in (o["OL_QF"], o["OL_QH"], o["OL_Q"]) if x), 1e-6)
+near("envelope starts at IWHP 0 or at rate 0", abs(pts[0][0]) < 15 or pts[0][1] == 0 and pts[0][0] > 0, True)
+for k, (p, q) in enumerate(pts): near(f"envelope {k}", p, X["PRES"] + q / i - head(X) + (fric(q, X) if q > 0 else 0), abs_=1e-3); near(f"envelope rate {k}", q, pts[0][1] + k / 20 * (pts[-1][1] - pts[0][1]))
+at = lambda c, k: ol.cell(etop + 1 + k, c).value
+near("envelope fracture line", (at(51, 0), at(52, 0), at(51, 1), at(52, 1)), (o["OL_HF"], 0, o["OL_HF"], pts[-1][1])); near("envelope IWHP line", (at(53, 0), at(54, 0), at(53, 1), at(54, 1)), (o["OL_HLIM"], 0, o["OL_HLIM"], pts[-1][1]))
+near("envelope today", (at(55, 0), at(56, 0)), (o["OL_H"], o["OL_Q"])); near("envelope allowed", (at(57, 0), at(58, 0)), (o["OL_HA"], o["OL_QA"]))
 wi = {r[0]: r for r in v["What_If"].iter_rows(min_row=10, max_row=22, max_col=12, values_only=True)}
 for w in water: near(f"What_If {w}", wi[w][11], O[w]["OL_HA"] or O[w]["OL_HLIM"])
 # charts: categories and values must cover the same rows (a header one row too high shifts every bar)

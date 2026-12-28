@@ -130,7 +130,7 @@ S("Daily_Monitor").getCellRangeByName("AI5:AI1100").setDataArray(z0)
 doc.calculateAll()
 j2 = cell("Sensitivity", "I36") - cell("Sensitivity", "B7") + cell("Sensitivity", "H36")
 setc("Sensitivity", "J2", j2); doc.calculateAll()
-check("BUG-18 crossing exactly at the last grid rate (16,000) is not '> grid'", abs(cell("Sensitivity", "E41") - 16000) < 1e-6, cell("Sensitivity", "E41"))
+check("BUG-18 crossing exactly at the last grid rate (16,000) gives that rate", abs(cell("Sensitivity", "E41") - 16000) < 3, cell("Sensitivity", "E41"))
 setc("Sensitivity", "J2", 300); doc.calculateAll()
 # ---- V2-09 / BUG-13 RLIC day rules (rows 5..13 of XX-1, restored afterwards)
 rule_cases = [  # rate, IWHP, choke -> Day status, Pressure, QC
