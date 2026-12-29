@@ -369,6 +369,20 @@ The macros did not change: `vba/RLIC_Prosper_Link.bas` is the V7 file.
 | BUG-20 | Fixed in V9: the friction factor follows the actual rate on every sheet. The rate at a given IWHP corrects the factor three times. Over 190,000 made-up wells this is within 0.02 % of the exact solution at any rate (one correction: up to 2.6 %). |
 | BUG-13 | Done in V3 (V2-09): RLIC choke-based day rules, see [Data flow](#data-flow). |
 
+## Phase 2 (planned, not built)
+
+Phase 2 connects this workbook to the HTML app and adds the analyses below. Phase 1 is the workbook and PROSPER only.
+
+| # | Analysis | Needs |
+|---|---|---|
+| 1 | Reservoir pressure from shut-in days (shut-in IWHP plus water column) | IWHP on shut-in days, long enough to settle and above zero |
+| 2 | Target against actual injection, with the lost barrels by cause | Target rate per well |
+| 3 | Well integrity: annulus pressure against its limit | Annulus pressures and limits |
+| 4 | Water quality against injectivity | Solids and oil-in-water results |
+| 5 | Sharing water between wells | Pump capacity and pressure |
+| 6 | Injection against production | Production data by area |
+| 7 | Falloff tests | Pressure over time after a shut-in |
+
 ## Limits
 - All completion, reservoir and fluid inputs are **assumed placeholders** (yellow cells). Replace them with real well data before setting APPROVED = Y.
 - The OpenServer tags shipped in Prosper_Map follow common PROSPER conventions. They have **not been tested against a PROSPER installation**, so check each one. Confirm in particular:
